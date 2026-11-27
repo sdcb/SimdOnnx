@@ -36,7 +36,7 @@
   <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
     <Compile Remove="$(SimdOnnxSourceDir)Backends\**\*.cs" />
     <!-- decoding kernels: the ISA tiers are separate files (the Vector<T> / scalar ones stay) -->
-    <Compile Remove="$(SimdOnnxSourceDir)Decoding\Kernels\*Avx*.cs;$(SimdOnnxSourceDir)Decoding\Kernels\*AdvSimd.cs;$(SimdOnnxSourceDir)Decoding\Kernels\*PackedSimd.cs" />
+    <Compile Remove="$(SimdOnnxSourceDir)Decoding\Kernels\*Avx*.cs;$(SimdOnnxSourceDir)Decoding\Kernels\*AdvSimd.cs;$(SimdOnnxSourceDir)Decoding\Kernels\*PackedSimd.cs;$(SimdOnnxSourceDir)Decoding\Kernels\*Sse.cs" />
     <PackageReference Include="Microsoft.Bcl.Numerics" Version="10.0.11" />
     <PackageReference Include="Microsoft.Bcl.HashCode" Version="6.0.0" />
     <PackageReference Include="System.Memory" Version="4.6.3" />

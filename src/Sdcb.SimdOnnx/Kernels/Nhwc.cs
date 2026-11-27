@@ -143,6 +143,7 @@ internal static unsafe partial class Nhwc
     {
         if (UseAvx512) { Gemm512(a, m, k, dst, n, kp, act); return; }
         if (UsePacked) { GemmPk(a, m, k, dst, n, kp, act); return; }
+        if (UseSse) { GemmSse(a, m, k, dst, n, kp, act); return; }
         const int G = 8;   // row tiles per task sharing one weight panel walk
         int nb = kp.Blocks, tiles = (m + Tile - 1) / Tile, groups = (tiles + G - 1) / G;
         bool avx = UseAvx;
@@ -192,6 +193,11 @@ internal static unsafe partial class Nhwc
         if (kp.WinoU is not null)
         {
             WinogradConv(src, ih, iw, ic, dst, oh, ow, oc, p, kp, add);
+            return;
+        }
+        if (UseSse && !kp.Depthwise && p.Kernel is [1, 1] && p.Strides is [1, 1] && p.Pads.All(x => x == 0))
+        {
+            Conv1x1Sse(src, batch * oh * ow, ic, dst, oc, kp, add, p.Act);
             return;
         }
         int kh = p.Kernel[0], kw = p.Kernel[1];
@@ -278,6 +284,11 @@ internal static unsafe partial class Nhwc
         if (UsePacked)
         {
             DenseRowPk(a, y, blk, orow, arow);
+            return;
+        }
+        if (UseSse)
+        {
+            DenseRowSse(a, y, blk, orow, arow);
             return;
         }
         // kh taps over kernel-row runs (kw·ic contiguous NHWC floats, weights [ky][kx·ic][16]) —
@@ -552,12 +563,12 @@ internal static unsafe partial class Nhwc
         }
         int taps = kh * kw;
         ActivationKind act = a.Act;
-        bool avx = UseAvx, neon = UseNeon;
+        bool avx = UseAvx, neon = UseNeon, sse = UseSse;
         int VL = Vector<float>.Count, sw = a.Sw;
         float** ptrs4 = stackalloc float*[taps * 4];
         // interior groups of 4 pixels address taps from kh row bases: no per-pixel pointer table
-        bool vec8 = !avx && !neon && UseVec8;
-        bool runs = avx || vec8 ? c % 8 == 0 : neon && c % 4 == 0;
+        bool vec8 = !avx && !neon && !sse && UseVec8;
+        bool runs = avx || vec8 ? c % 8 == 0 : (neon || sse) && c % 4 == 0;
         float** rows = stackalloc float*[kh];
         for (int ky = 0; ky < kh; ky++)
         {
@@ -574,6 +585,7 @@ internal static unsafe partial class Nhwc
                 for (int ky = 0; ky < kh; ky++) rp[ky] = rows[ky] + col;
                 if (avx) DwRunAvx(rp, kh, kw, c, sw * c, wp, bp, dp + ob, ap == null ? null : ap + ob, act);
                 else if (neon) DwRunNeon(rp, kh, kw, c, sw * c, wp, bp, dp + ob, ap == null ? null : ap + ob, act);
+                else if (sse) DwRunSse(rp, kh, kw, c, sw * c, wp, bp, dp + ob, ap == null ? null : ap + ob, act);
                 else DwRunVec(rp, kh, kw, c, sw * c, wp, bp, dp + ob, ap == null ? null : ap + ob, act);
                 continue;
             }
@@ -596,6 +608,7 @@ internal static unsafe partial class Nhwc
             float* ad0 = ap == null ? null : ap + ob0;
             int done = avx ? DwBlockAvx(ptrs4, taps, c, wp, bp, dp + ob0, ad0, np, act)
                 : neon ? DwBlockNeon(ptrs4, taps, c, wp, bp, dp + ob0, ad0, np, act)
+                : sse ? DwBlockSse(ptrs4, taps, c, wp, bp, dp + ob0, ad0, np, act)
                 : vec8 ? DwBlockVec(ptrs4, taps, c, wp, bp, dp + ob0, ad0, np, act) : 0;
             if (done == c) continue;
             for (int px = 0; px < np; px++)
@@ -604,7 +617,7 @@ internal static unsafe partial class Nhwc
                 float* o = dp + ob0 + (long)px * c;
                 float* ad = ad0 == null ? null : ad0 + (long)px * c;
                 int ch = done;
-                if (avx || neon || vec8) { }
+                if (avx || neon || sse || vec8) { }
                 else if (UsePacked)
                     ch = DepthwisePixelPk(ptrs, taps, c, wp, bp, ad, o, act);
                 else if (Vector.IsHardwareAccelerated && act is ActivationKind.None or ActivationKind.Relu)

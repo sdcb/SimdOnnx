@@ -57,8 +57,8 @@ internal static unsafe partial class Nhwc
             return;
         }
         int taps = kh * kw, nb = kp.Taps[0].Blocks, ow = iw * kw, stride = kw * oc;
-        bool avx = UseAvx, pk = !avx && UsePacked;
-        int tr = pk ? PkTile : Tile;
+        bool avx = UseAvx, pk = !avx && UsePacked, sse = !avx && UseSse;
+        int tr = pk ? PkTile : sse ? SseTile : Tile;
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
@@ -84,6 +84,12 @@ internal static unsafe partial class Nhwc
                         {
                             TilePkK(ptrs, PkTile, 1, ic, (long)ic * Ob, wb, bb, part, Ob);
                             StorePk(part, rows, outp, null, stride, lanes, act);
+                        }
+                        else if (sse)
+                        {
+                            if (rows <= 2) TileSseTail12(ptrs, SseTile, rows, 1, ic, (long)ic * Ob, wb, bb, part, Ob);
+                            else TileSseK(ptrs, SseTile, 1, ic, (long)ic * Ob, wb, bb, part, Ob);
+                            StoreSse(part, rows, outp, null, stride, lanes, act);
                         }
                         else TileVec(ptrs, rows, 1, ic, wb, bb, outp, null, stride, lanes, act);
                     }

@@ -561,6 +561,11 @@ internal static unsafe partial class Ops
             PackedKernels.LayerNorm(x, rows, c, w, b, dst, eps);
             return;
         }
+        if (Nhwc.UseSse)
+        {
+            SseKernels.LayerNorm(x, rows, c, w, b, dst, eps);
+            return;
+        }
         for (int r = 0; r < rows; r++)
         {
             ReadOnlySpan<float> xr = x.Slice(r * c, c);
@@ -584,6 +589,8 @@ internal static unsafe partial class Ops
         int n = outShape[^1];
         if (!p.TransB && Avx2.IsSupported && Fma.IsSupported)
             Avx2Kernels.GemmKN(a, m, k, b, n, bias, dst);
+        else if (!p.TransB && Nhwc.UseSse)
+            SseKernels.GemmKN(a, m, k, b, n, bias, dst);
         else if (p.TransB)
             GemmBT(a, m, k, b, n, bias, dst);
         else

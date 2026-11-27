@@ -1,6 +1,7 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.Wasm;
 using System.Runtime.Intrinsics.X86;
 
@@ -167,23 +168,41 @@ internal static class SimdMath
             Vector256.Add(Vector256<float>.One,
                 ErfCore(Vector256.Multiply(x, Vector256.Create(0.70710678118654752f)))));
 
-    // ---------- 128-bit cores (NEON tier fused epilogues; same formulas as the AVX2 cores) ----------
+    // ---------- 128-bit cores (NEON + SSE tier fused epilogues; same formulas as the AVX2 cores) ----------
+    // On x64 without FMA (SSE2..SSE4.2), Vector128.FusedMultiplyAdd falls back to 4 scalar fmaf calls,
+    // and Vector128.Floor falls back to scalar without SSE4.1. Guard both on ISA constants so JIT
+    // dead-code-eliminates the unused branch: NEON and AVX2+FMA keep identical hardware instructions.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Fma128(Vector128<float> a, Vector128<float> b, Vector128<float> c) =>
+        (Fma.IsSupported || AdvSimd.IsSupported)
+            ? Vector128.FusedMultiplyAdd(a, b, c)
+            : a * b + c;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Floor128(Vector128<float> x)
+    {
+        if (Sse41.IsSupported || AdvSimd.IsSupported)
+            return Vector128.Floor(x);
+        var nf = Vector128.ConvertToSingle(Vector128.ConvertToInt32(x));
+        return nf - (Vector128<float>.One & Vector128.GreaterThan(nf, x));
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static Vector128<float> ExpCore(Vector128<float> x)
     {
         x = Vector128.Max(x, Vector128.Create(-87.3f));
         x = Vector128.Min(x, Vector128.Create(88.7f));
-        var fx = Vector128.FusedMultiplyAdd(x, Vector128.Create(1.4426950408889634f), Vector128.Create(0.5f));
-        var nf = Vector128.Floor(fx);
-        var r = Vector128.FusedMultiplyAdd(nf, Vector128.Create(-0.693359375f), x);
-        r = Vector128.FusedMultiplyAdd(nf, Vector128.Create(0.00021219444005469058f), r);
+        var fx = Fma128(x, Vector128.Create(1.4426950408889634f), Vector128.Create(0.5f));
+        var nf = Floor128(fx);
+        var r = Fma128(nf, Vector128.Create(-0.693359375f), x);
+        r = Fma128(nf, Vector128.Create(0.00021219444005469058f), r);
         var p = Vector128.Create(1.9875691500e-4f);
-        p = Vector128.FusedMultiplyAdd(p, r, Vector128.Create(1.3981999507e-3f));
-        p = Vector128.FusedMultiplyAdd(p, r, Vector128.Create(8.3334519073e-3f));
-        p = Vector128.FusedMultiplyAdd(p, r, Vector128.Create(4.1665795894e-2f));
-        p = Vector128.FusedMultiplyAdd(p, r, Vector128.Create(1.6666665459e-1f));
-        p = Vector128.FusedMultiplyAdd(p, r, Vector128.Create(5.0000001201e-1f));
-        var y = Vector128.FusedMultiplyAdd(p, r * r, r) + Vector128<float>.One;
+        p = Fma128(p, r, Vector128.Create(1.3981999507e-3f));
+        p = Fma128(p, r, Vector128.Create(8.3334519073e-3f));
+        p = Fma128(p, r, Vector128.Create(4.1665795894e-2f));
+        p = Fma128(p, r, Vector128.Create(1.6666665459e-1f));
+        p = Fma128(p, r, Vector128.Create(5.0000001201e-1f));
+        var y = Fma128(p, r * r, r) + Vector128<float>.One;
         var ni = Vector128.ConvertToInt32(nf) + Vector128.Create(127);
         return y * Vector128.ShiftLeft(ni, 23).AsSingle();
     }
@@ -200,10 +219,10 @@ internal static class SimdMath
         var ax = Vector128.AndNot(x, signBit);
         var t = Vector128<float>.One / (Vector128<float>.One + Vector128.Create(0.3275911f) * ax);
         var p = Vector128.Create(1.061405429f);
-        p = Vector128.FusedMultiplyAdd(p, t, Vector128.Create(-1.453152027f));
-        p = Vector128.FusedMultiplyAdd(p, t, Vector128.Create(1.421413741f));
-        p = Vector128.FusedMultiplyAdd(p, t, Vector128.Create(-0.284496736f));
-        p = Vector128.FusedMultiplyAdd(p, t, Vector128.Create(0.254829592f));
+        p = Fma128(p, t, Vector128.Create(-1.453152027f));
+        p = Fma128(p, t, Vector128.Create(1.421413741f));
+        p = Fma128(p, t, Vector128.Create(-0.284496736f));
+        p = Fma128(p, t, Vector128.Create(0.254829592f));
         var y = Vector128<float>.One - p * t * ExpCore(-(ax * ax));
         return y * sign;
     }

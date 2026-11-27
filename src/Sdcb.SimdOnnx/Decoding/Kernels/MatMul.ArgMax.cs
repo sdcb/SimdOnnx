@@ -60,6 +60,12 @@ internal static partial class MatMul
                 indices, scores, batch, rows, inner, columns, threads);
             return true;
         }
+        else if (packedWeights is not null && Sse.IsSupported && Vector<float>.Count == 4)
+        {
+            MatMulArgMaxPackedSse(input, weights, packedWeights, bias,
+                indices, scores, batch, rows, inner, columns, threads);
+            return true;
+        }
         else
         #endif
         if (packedWeights is not null && Vector.IsHardwareAccelerated && (16 % Vector<float>.Count) == 0)
@@ -114,13 +120,17 @@ internal static partial class MatMul
 
     // 1: AVX-512 packed kernel (rows % 8 == 0; merged sums stay % 8).
     // 2: AVX2 packed kernel on a machine without AVX-512 (merged sums stay
-    //    % 4 and cannot switch to the AVX-512 kernel). 0: never merged.
+    //    % 4 and cannot switch to the AVX-512 kernel).
+    // 3: SSE packed kernel on a machine without AVX2/AVX-512/NEON/PackedSimd.
+    // 0: never merged.
     private static int MergeKind(int rows, float[]? packedWeights)
     {
         #if !NETSTANDARD2_0
         if (packedWeights is null) return 0;
         if (Avx512F.IsSupported) return rows >= 8 && (rows & 7) == 0 ? 1 : 0;
         if (Avx2.IsSupported && rows >= 4 && (rows & 3) == 0) return 2;
+        if (!Avx2.IsSupported && !AdvSimd.Arm64.IsSupported && !PackedSimd.IsSupported
+            && Sse.IsSupported && Vector<float>.Count == 4 && rows >= 4 && (rows & 3) == 0) return 3;
         #else
         _ = rows; _ = packedWeights;
         #endif

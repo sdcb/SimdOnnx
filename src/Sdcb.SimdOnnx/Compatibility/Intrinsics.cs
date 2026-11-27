@@ -167,6 +167,24 @@ namespace System.Runtime.Intrinsics.X86
     internal abstract unsafe class Sse
     {
         public static bool IsSupported => false;
+        public static Vector128<float> LoadVector128(float* p) => throw NotSupported.Ex();
+        public static void Store(float* p, Vector128<float> v) => throw NotSupported.Ex();
+        public static Vector128<float> Add(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Subtract(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Multiply(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Divide(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Max(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Min(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> CompareGreaterThan(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> And(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> AndNot(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Or(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+        public static Vector128<float> Xor(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
+    }
+
+    internal abstract unsafe class Sse41 : Sse
+    {
+        public static new bool IsSupported => false;
     }
 
     internal abstract unsafe class Avx : Sse

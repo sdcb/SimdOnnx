@@ -49,6 +49,10 @@ internal static partial class MatMul
         {
             TryPackedSimd(input, weights, output, batch, rows, inner, columns, packedWeights);
         }
+        else if (Sse.IsSupported)
+        {
+            TrySse(input, weights, output, batch, rows, inner, columns, packedWeights);
+        }
         else
 #endif
             if (Vector.IsHardwareAccelerated)

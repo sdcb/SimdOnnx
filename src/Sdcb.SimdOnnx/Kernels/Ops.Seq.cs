@@ -42,7 +42,10 @@ internal static unsafe partial class Ops
         if (Vector128.IsHardwareAccelerated && c >= 4)
         {
             var vm = Vector128.Create(float.NegativeInfinity);
-            for (; i + 4 <= c; i += 4) vm = Vector128.Max(vm, Vector128.Load(s + i));
+            if (Sse.IsSupported)
+                for (; i + 4 <= c; i += 4) vm = Sse.Max(vm, Sse.LoadVector128(s + i));
+            else
+                for (; i + 4 <= c; i += 4) vm = Vector128.Max(vm, Vector128.Load(s + i));
             max = MathF.Max(MathF.Max(vm[0], vm[1]), MathF.Max(vm[2], vm[3]));
         }
         for (; i < c; i++) max = MathF.Max(max, s[i]);
@@ -98,6 +101,7 @@ internal static unsafe partial class Ops
         for (int i = 0; i < rank - 2; i++) batch *= outShape[i];
         int[] aStr = BatchStrides(aShape, rank, m * k), bStr = BatchStrides(bShape, rank, k * n);
         bool avx = Avx2.IsSupported && Fma.IsSupported;
+        bool sse = !avx && Nhwc.UseSse;
         for (int bi = 0; bi < batch; bi++)
         {
             int rem = bi, ao = 0, bo = 0;
@@ -111,6 +115,7 @@ internal static unsafe partial class Ops
             ReadOnlySpan<float> ab = a.Slice(ao, m * k), bb = b.Slice(bo, k * n);
             Span<float> db = dst.Slice(bi * m * n, m * n);
             if (avx && (long)m * n * k >= 32768) Avx2Kernels.GemmKN(ab, m, k, bb, n, default, db);
+            else if (sse) SseKernels.GemmKN(ab, m, k, bb, n, default, db);
             else GemmKN(ab, m, k, bb, n, default, db);
         }
     }
