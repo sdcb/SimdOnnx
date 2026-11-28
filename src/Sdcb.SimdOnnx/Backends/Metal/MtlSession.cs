@@ -28,7 +28,9 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         _graph = graph;
         _graph.Acquire();
 
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         Arena = dev.NewBuffer((nuint)((ulong)plan.ArenaFloats * (ulong)Es + 64));
+        if (EngineProfile.Enabled) EngineProfile.AddOp("MtlNewArena", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         // every graph input is staged as one region (inputs are planned back to back)
         (long inFirst, long inCount, _inSub) = plan.InputRegion();
         _inFloats = checked((int)inCount);
@@ -241,13 +243,25 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     /// <summary>Write input into the arena and run all dispatches.</summary>
     public void Run()
     {
+        bool prof = EngineProfile.Enabled;
+        long t0 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         ToStorage(_inHost, (byte*)Arena.Contents + _inOff);
+        long t1 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         using var pool = AutoReleasePool.Create();
         var enc = _dev.BeginCommands();
         RecordCompute(enc);
         enc.End();
+        long t2 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         enc.CommitAndWait();
+        long t3 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         FromStorage((byte*)Arena.Contents + _outOff, _outHost);
+        if (prof)
+        {
+            EngineProfile.AddOp("MtlToStorage", t1 - t0);
+            EngineProfile.AddOp("MtlRecord", t2 - t1);
+            EngineProfile.AddOp("MtlGpuWait", t3 - t2);
+            EngineProfile.AddOp("MtlFromStorage", System.Diagnostics.Stopwatch.GetTimestamp() - t3);
+        }
     }
 
     public void Dispose()

@@ -68,8 +68,15 @@ internal sealed class MetalBackend : IDisposable
                 return gg;
             }
         }
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         ExecPlan plan = GraphCompiler.Compile(m, shape, opt);
+        long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
         var g = new MtlGraphModel(Dev, plan, constKey: m);
+        if (EngineProfile.Enabled)
+        {
+            EngineProfile.AddOp("MtlCompilePlan", t1 - t0);
+            EngineProfile.AddOp("MtlBuildGraph", System.Diagnostics.Stopwatch.GetTimestamp() - t1);
+        }
         lock (_gate)
         {
             if (_graphs.TryGetValue(key, out var won)) { g.Release(); won.Acquire(); return won; }
