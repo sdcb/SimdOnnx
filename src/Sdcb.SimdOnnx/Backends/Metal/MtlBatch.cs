@@ -145,13 +145,29 @@ internal sealed unsafe class MtlBatch : IDisposable
         for (int w = 0; w < _waveStart.Count; w++)
         {
             int s0 = _waveStart[w], s1 = w + 1 < _waveStart.Count ? _waveStart[w + 1] : _units.Count;
-            MtlEncoder enc = _be.Dev.BeginCommands();
-            for (int i = s0; i < s1; i++)
+            // several units: level-interleaved on a concurrent encoder with one buffer barrier per level,
+            // so independent units overlap on the device (small REC / CLS graphs leave it mostly idle one
+            // at a time); a single unit stays on a serial encoder (implicit ordering)
+            bool interleave = s1 - s0 > 1;
+            MtlEncoder enc = _be.Dev.BeginCommands(concurrent: interleave);
+            if (interleave)
             {
-                Unit u = _units[i];
-                foreach (MtlDispatch d in u.G.Dispatches)
-                    MtlInferenceSession.RecordOne(enc, u.G, d, arena, u.Base);
+                int levels = 0;
+                for (int i = s0; i < s1; i++) levels = Math.Max(levels, _units[i].G.Dispatches.Length);
+                for (int k = 0; k < levels; k++)
+                {
+                    for (int i = s0; i < s1; i++)
+                    {
+                        Unit u = _units[i];
+                        if (k < u.G.Dispatches.Length)
+                            MtlInferenceSession.RecordOne(enc, u.G, u.G.Dispatches[k], arena, u.Base);
+                    }
+                    enc.BarrierBuffers();
+                }
             }
+            else
+                foreach (MtlDispatch d in _units[s0].G.Dispatches)
+                    MtlInferenceSession.RecordOne(enc, _units[s0].G, d, arena, _units[s0].Base);
             enc.End();
             // +1 so the command buffer outlives the pool until Wait
             ObjC.Retain(enc.Cmd);
