@@ -19,7 +19,9 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     private readonly ulong _arenaBytes;
     /// <summary>The activation arena (a pooled one is resolved per use: it may have been regrown).</summary>
     internal MtlBuffer Arena => _pool is null ? _ownArena! : _pool.Ensure(_arenaBytes);
-    private readonly float[] _inHost, _outHost;
+    private readonly float[]? _ownIn, _ownOut;
+    private float[] _inHost => _pool is null ? _ownIn! : _pool.HostIn(_inFloats);
+    private float[] _outHost => _pool is null ? _ownOut! : _pool.HostOut(_outFloats);
     private readonly ulong _inOff, _outOff;
     private readonly int _inFloats, _outFloats;
     private readonly long[] _inSub;       // each input's element offset into the staged region
@@ -46,8 +48,11 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         _outFloats = checked((int)plan.Values[plan.OutputValue].ElementCount);
         _inOff = (ulong)inFirst * (ulong)Es;
         _outOff = (ulong)plan.BufOffset[plan.Values[plan.OutputValue].Buf] * (ulong)Es;
-        _inHost = new float[_inFloats];
-        _outHost = new float[_outFloats];
+        if (pool is null)
+        {
+            _ownIn = new float[_inFloats];
+            _ownOut = new float[_outFloats];
+        }
     }
 
     internal MtlBuffer ResolveBuf(MtlBind b) => Resolve(b).buf;
@@ -74,7 +79,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     /// <summary>Logical shape of graph input <paramref name="index"/>.</summary>
     public int[] GetInputShape(int index) => _plan.Values[_plan.Inputs[index]].Shape;
     /// <summary>The output tensor after <see cref="Run"/>.</summary>
-    public ReadOnlySpan<float> Output => _outHost;
+    public ReadOnlySpan<float> Output => _outHost.AsSpan(0, _outFloats);
 
     internal ulong InputOffset => _inOff;
     internal ulong OutputOffset => _outOff;
@@ -247,7 +252,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
 
     /// <summary>Debug/test: copy host input into the arena's input region.</summary>
     internal void DebugUploadInput()
-        => ToStorage(_inHost, (byte*)Arena.Contents + _inOff);
+        => ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)Arena.Contents + _inOff);
 
     /// <summary>Write input into the arena and run all dispatches.</summary>
     public void Run()
@@ -255,7 +260,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         bool prof = EngineProfile.Enabled;
         long t0 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         MtlBuffer arena = Arena;
-        ToStorage(_inHost, (byte*)arena.Contents + _inOff);
+        ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)arena.Contents + _inOff);
         long t1 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         using var pool = AutoReleasePool.Create();
         var enc = _dev.BeginCommands();
@@ -265,7 +270,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         long t2 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         enc.CommitAndWait();
         long t3 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        FromStorage((byte*)arena.Contents + _outOff, _outHost);
+        FromStorage((byte*)arena.Contents + _outOff, _outHost.AsSpan(0, _outFloats));
         if (prof)
         {
             EngineProfile.AddOp("MtlToStorage", t1 - t0);

@@ -15,6 +15,16 @@ internal sealed class MtlArena : IDisposable
 
     internal MtlArena(MtlDevice dev) => _dev = dev;
 
+    private float[] _hostIn = [], _hostOut = [];
+
+    /// <summary>Grow-only host input staging (fp32), shared like the device arena.</summary>
+    internal float[] HostIn(int floats) => _hostIn.Length >= floats ? _hostIn : _hostIn = new float[Grow(_hostIn.Length, floats)];
+
+    /// <summary>Grow-only host output staging (fp32), shared like the device arena.</summary>
+    internal float[] HostOut(int floats) => _hostOut.Length >= floats ? _hostOut : _hostOut = new float[Grow(_hostOut.Length, floats)];
+
+    private static int Grow(int have, int need) => (int)Math.Min(int.MaxValue, Math.Max(need, (long)have + have / 2));
+
     /// <summary>The arena, regrown (contents lost) when <paramref name="bytes"/> exceeds it.</summary>
     internal MtlBuffer Ensure(ulong bytes)
     {
@@ -49,7 +59,7 @@ internal sealed unsafe class MtlBatch : IDisposable
     {
         public required MtlGraphModel G;
         public required ulong Base, InOff, OutOff;
-        public required float[] In, Out;
+        public required int InAt, InLen, OutAt, OutLen;
         public required int[] OutShape;
         public int Wave;
     }
@@ -60,6 +70,8 @@ internal sealed unsafe class MtlBatch : IDisposable
     private readonly List<int> _waveStart = [0];
     private readonly List<IntPtr> _cmds = [];
     private ulong _total;
+    private int _inTotal, _outTotal;
+    private float[] _in = [], _out = [];
 
     internal MtlBatch(MetalBackend be)
     {
@@ -80,6 +92,7 @@ internal sealed unsafe class MtlBatch : IDisposable
         _waveStart.Clear();
         _waveStart.Add(0);
         _total = 0;
+        _inTotal = _outTotal = 0;
     }
 
     /// <summary>Adds a unit; returns its index.</summary>
@@ -92,16 +105,20 @@ internal sealed unsafe class MtlBatch : IDisposable
         ulong bas = (_total + 255) & ~255UL;
         _total = bas + g.ArenaBytes + 64;
         CValue o = plan.Values[plan.OutputValue];
+        int inLen = checked((int)inCount), outLen = checked((int)o.ElementCount);
         _units.Add(new Unit
         {
             G = g, Base = bas,
             InOff = (ulong)inFirst * es,
             OutOff = (ulong)plan.BufOffset[o.Buf] * es,
-            In = new float[checked((int)inCount)],
-            Out = new float[checked((int)o.ElementCount)],
+            InAt = _inTotal, InLen = inLen, OutAt = _outTotal, OutLen = outLen,
             OutShape = o.Shape,
             Wave = _waveStart.Count - 1,
         });
+        _inTotal = checked(_inTotal + inLen);
+        _outTotal = checked(_outTotal + outLen);
+        if (_in.Length < _inTotal) Array.Resize(ref _in, Math.Max(_inTotal, _in.Length + _in.Length / 2));
+        if (_out.Length < _outTotal) _out = new float[Math.Max(_outTotal, _out.Length + _out.Length / 2)];
         return _units.Count - 1;
     }
 
@@ -111,8 +128,8 @@ internal sealed unsafe class MtlBatch : IDisposable
         if (_waveStart[^1] < _units.Count) _waveStart.Add(_units.Count);
     }
 
-    public Span<float> Input(int unit) => _units[unit].In;
-    public ReadOnlySpan<float> Output(int unit) => _units[unit].Out;
+    public Span<float> Input(int unit) => _in.AsSpan(_units[unit].InAt, _units[unit].InLen);
+    public ReadOnlySpan<float> Output(int unit) => _out.AsSpan(_units[unit].OutAt, _units[unit].OutLen);
     public int[] OutputShape(int unit) => _units[unit].OutShape;
 
     /// <summary>Stages every input and commits every wave (does not wait).</summary>
@@ -123,7 +140,7 @@ internal sealed unsafe class MtlBatch : IDisposable
         MtlBuffer arena = _arena.Ensure(_total);
         byte* basePtr = (byte*)arena.Contents;
         foreach (Unit u in _units)
-            MtlInferenceSession.ToStorage(u.In, basePtr + u.Base + u.InOff);
+            MtlInferenceSession.ToStorage(_in.AsSpan(u.InAt, u.InLen), basePtr + u.Base + u.InOff);
         using var pool = AutoReleasePool.Create();
         for (int w = 0; w < _waveStart.Count; w++)
         {
@@ -158,7 +175,7 @@ internal sealed unsafe class MtlBatch : IDisposable
         byte* basePtr = (byte*)_arena.Ensure(_total).Contents;
         int s0 = _waveStart[wave], s1 = wave + 1 < _waveStart.Count ? _waveStart[wave + 1] : _units.Count;
         for (int i = s0; i < s1; i++)
-            MtlInferenceSession.FromStorage(basePtr + _units[i].Base + _units[i].OutOff, _units[i].Out);
+            MtlInferenceSession.FromStorage(basePtr + _units[i].Base + _units[i].OutOff, _out.AsSpan(_units[i].OutAt, _units[i].OutLen));
     }
 
     /// <summary>Waits for every submitted wave (outputs of unwaited waves are read too).</summary>
