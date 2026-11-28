@@ -65,6 +65,27 @@ kernel void ew2v(device const half4* a [[buffer(0)]],
     o[gid] = half4(v);
 }
 
+// ---- ew2c4: dense [n,h,w,c] op per-(image, channel) vector [n,1,1,c], vec4 over channels ----
+// d = dense operand, v = vector operand (image stride vs4 in half4); swap: the vector is the left operand.
+struct PcEw2c { uint nv4, c4, hwc4, vs4, op, act, swap; };
+kernel void ew2c4(device const half4* d [[buffer(0)]],
+                  device const half4* v [[buffer(1)]],
+                  device half4* o [[buffer(2)]],
+                  constant PcEw2c& p [[buffer(3)]],
+                  uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.nv4) return;
+    float4 va = float4(d[gid]), vb = float4(v[(gid / p.hwc4) * p.vs4 + gid % p.c4]), r;
+    if (p.swap != 0u) { float4 t = va; va = vb; vb = t; }
+    if (p.op == 0u) r = va + vb;
+    else if (p.op == 1u) r = va - vb;
+    else if (p.op == 2u) r = va * vb;
+    else r = va / vb;
+    if (p.act == 1u) r = max(r, float4(0.0f));
+    else if (p.act == 2u) r = 1.0f / (1.0f + exp(-r));
+    o[gid] = half4(r);
+}
+
 // ---- transpose: rank<=4 permute ----
 struct PcTranspose { uint n, os0, os1, os2, ps0, ps1, ps2, ps3; };
 kernel void transpose(device const half* x [[buffer(0)]],
@@ -168,6 +189,19 @@ kernel void concat_ax(device const half* x [[buffer(0)]],
                       device half* o [[buffer(1)]],
                       constant PcConcat& p [[buffer(2)]],
                       uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.n) return;
+    uint ii = gid % p.inner;
+    uint a = (gid / p.inner) % p.srcAxis;
+    uint oi = gid / (p.inner * p.srcAxis);
+    o[(oi * p.dstAxis + a + p.axisOff) * p.inner + ii] = x[gid];
+}
+
+// ---- concat_ax4: concat_ax on half4 groups (the caller keeps groups inside one axis slice) ----
+kernel void concat_ax4(device const half4* x [[buffer(0)]],
+                       device half4* o [[buffer(1)]],
+                       constant PcConcat& p [[buffer(2)]],
+                       uint gid [[thread_position_in_grid]])
 {
     if (gid >= p.n) return;
     uint ii = gid % p.inner;

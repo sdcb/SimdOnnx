@@ -168,3 +168,67 @@ kernel void se_gate(device const half* x [[buffer(0)]],
         o[img * p.c + ch] = half(g + p.offset);
     }
 }
+
+// ---- gap_part: NHWC global average pool, pass 1 of 2 (fp32 partial sums of one pixel chunk) ----
+// part[(img * chunks + chunk) * c + ch]; threadgroup = 64 channels x 4 pixel lanes; grid (ch group, chunk, image).
+struct PcGapPart { uint c, hw, per; };
+kernel void gap_part(device const half* x [[buffer(0)]],
+                     device float* part [[buffer(1)]],
+                     constant PcGapPart& p [[buffer(2)]],
+                     uint3 wg [[threadgroup_position_in_grid]],
+                     uint3 ng [[threadgroups_per_grid]],
+                     uint tid [[thread_index_in_threadgroup]])
+{
+    threadgroup float red[256];
+    uint lx = tid & 63u, ly = tid >> 6;
+    uint ch = wg.x * 64u + lx, img = wg.z;
+    uint px0 = wg.y * p.per, px1 = min(px0 + p.per, p.hw);
+    float s = 0.0f;
+    if (ch < p.c)
+    {
+        device const half* xi = x + (ulong)img * p.hw * p.c;
+        for (uint px = px0 + ly; px < px1; px += 4u) s += float(xi[(ulong)px * p.c + ch]);
+    }
+    red[tid] = s;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (ly == 0u && ch < p.c)
+        part[((ulong)img * ng.y + wg.y) * p.c + ch] = red[lx] + red[lx + 64u] + red[lx + 128u] + red[lx + 192u];
+}
+
+// ---- se_gate_part: squeeze-excitation gate after gap_part (pass 2 of 2), one threadgroup per image ----
+// mean -> h = act1(W1 mean + b1) -> s = gate(W2 h + b2) + offset, [img * c + ch]; flags as se_gate.
+struct PcSeGatePart { uint c, r, chunks, flags; float inv, alpha, beta, offset; };
+kernel void se_gate_part(device const float* part [[buffer(0)]],
+                         device const float* w1 [[buffer(1)]],
+                         device const float* b1 [[buffer(2)]],
+                         device const float* w2 [[buffer(3)]],
+                         device const float* b2 [[buffer(4)]],
+                         device half* o [[buffer(5)]],
+                         constant PcSeGatePart& p [[buffer(6)]],
+                         uint img [[threadgroup_position_in_grid]],
+                         uint tid [[thread_position_in_threadgroup]])
+{
+    threadgroup float mean[2048];
+    threadgroup float hid[1024];
+    for (uint ch = tid; ch < p.c; ch += 256u)
+    {
+        float s = 0.0f;
+        for (uint k = 0u; k < p.chunks; k++) s += part[((ulong)img * p.chunks + k) * p.c + ch];
+        mean[ch] = s * p.inv;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint j = tid; j < p.r; j += 256u)
+    {
+        float s = (p.flags & 1u) != 0u ? b1[j] : 0.0f;
+        for (uint k = 0u; k < p.c; k++) s += w1[j * p.c + k] * mean[k];
+        hid[j] = (p.flags & 4u) != 0u ? max(s, 0.0f) : s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (uint ch = tid; ch < p.c; ch += 256u)
+    {
+        float z = (p.flags & 2u) != 0u ? b2[ch] : 0.0f;
+        for (uint j = 0u; j < p.r; j++) z += w2[ch * p.r + j] * hid[j];
+        float g = (p.flags & 8u) != 0u ? clamp(p.alpha * z + p.beta, 0.0f, 1.0f) : 1.0f / (1.0f + exp(-z));
+        o[img * p.c + ch] = half(g + p.offset);
+    }
+}

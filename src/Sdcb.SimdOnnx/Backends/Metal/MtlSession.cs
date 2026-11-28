@@ -29,7 +29,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         _graph.Acquire();
 
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        Arena = dev.NewBuffer((nuint)((ulong)plan.ArenaFloats * (ulong)Es + 64));
+        Arena = dev.NewBuffer((nuint)(graph.ArenaBytes + 64));
         if (EngineProfile.Enabled) EngineProfile.AddOp("MtlNewArena", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
         // every graph input is staged as one region (inputs are planned back to back)
         (long inFirst, long inCount, _inSub) = plan.InputRegion();

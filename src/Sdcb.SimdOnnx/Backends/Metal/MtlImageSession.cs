@@ -77,7 +77,7 @@ internal sealed unsafe class MtlImageSession : IDisposable
         }
         _ih = ih; _iw = iw; _pt = pt; _pl = pl; _fmt = fmt;
 
-        ulong need = (ulong)_g.Plan.ArenaFloats * Es + 64, budget = ArenaBudget;
+        ulong need = _g.ArenaBytes + 64, budget = ArenaBudget;
         bool shrink = _arena is not null && _arena.Length > budget && need <= budget;
         if (_arena is null || _arena.Length < need || shrink)
         {

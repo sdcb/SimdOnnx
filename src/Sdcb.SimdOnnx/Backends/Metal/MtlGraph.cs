@@ -173,6 +173,18 @@ internal sealed class MtlGraphModel : IDisposable
     /// <summary>Bytes per stored activation element.</summary>
     public int Es => 2;
 
+    /// <summary>Arena bytes a session needs: the plan's values plus the transient scratch region.</summary>
+    internal ulong ArenaBytes => _scratchOff + _scratchBytes;
+    private readonly ulong _scratchOff;
+    private ulong _scratchBytes;
+
+    /// <summary>Transient arena space past the plan's values; one region, reused by every dispatch pair.</summary>
+    private MtlBind Scratch(ulong bytes)
+    {
+        _scratchBytes = Math.Max(_scratchBytes, bytes);
+        return new MtlBind(MtlSlot.Arena, _scratchOff, bytes);
+    }
+
 
     /// <param name="dev">device the graph is built on.</param>
     /// <param name="plan">compiled plan to lower.</param>
@@ -240,6 +252,7 @@ internal sealed class MtlGraphModel : IDisposable
         Dummy = _store.Dummy;
         ConstBytes = _store.Bytes;
 
+        _scratchOff = ((ulong)plan.ArenaFloats * (ulong)Es + 255) & ~255UL;
         var disps = new List<MtlDispatch>();
         NodeRanges = new (int start, int count)[plan.Nodes.Length];
         for (int i = 0; i < plan.Nodes.Length; i++)
@@ -464,11 +477,26 @@ internal sealed class MtlGraphModel : IDisposable
                         PcOf((uint)(nOut() / 4), (uint)p.Op, act), G((uint)(nOut() / 4)));
                     break;
                 }
+                // one dense operand and one per-(image, channel) vector ([n,h,w,c] op [n,1,1,c], the
+                // squeeze-excitation scale): vec4 over channels instead of the generic strided path
+                if (os[3] % 4 == 0)
+                    for (int k = 0; k < 2; k++)
+                    {
+                        int[] dstr = k == 0 ? astr : bstr, vstr = k == 0 ? bstr : astr;
+                        if (!dstr.SequenceEqual(ostr) || vstr[1] != 0 || vstr[2] != 0 || vstr[3] != 1 || vstr[0] % 4 != 0
+                            || (os[1] == 1 && os[2] == 1)) continue;
+                        uint hwc4 = (uint)((long)os[1] * os[2] * os[3] / 4);
+                        yield return ND("ew2c4", [Bind(n.In[k]), Bind(n.In[1 - k]), Bind(n.Out[0])],
+                            PcOf((uint)(nOut() / 4), (uint)(os[3] / 4), hwc4, (uint)(vstr[0] / 4), (uint)p.Op, act, (uint)k),
+                            G((uint)(nOut() / 4)), name: "ew2");
+                        goto ewDone;
+                    }
                 yield return ND("ew2", [Bind(n.In[0]), Bind(n.In[1]), Bind(n.Out[0])],
                     PcOf(U(nOut(), ostr[0], ostr[1], ostr[2],
                         astr[0], astr[1], astr[2], astr[3],
                         bstr[0], bstr[1], bstr[2], bstr[3], (int)p.Op, (int)act)),
                     G((uint)nOut()));
+            ewDone:
                 break;
             }
 
@@ -780,9 +808,17 @@ internal sealed class MtlGraphModel : IDisposable
                     int cnt = checked((int)V[iv].ElementCount);
                     if (cnt > 0)
                     {
-                        yield return ND("concat_ax", [Bind(iv), Bind(n.Out[0])],
-                            PcOf((uint)cnt, (uint)inner, (uint)ishape[axis], (uint)dstAxis, (uint)axisOff),
-                            G((uint)cnt));
+                        // half4 copies when the 4-element groups never straddle the axis boundary
+                        int q = inner % 4 == 0 ? 1 : inner == 1 && ishape[axis] % 4 == 0 && dstAxis % 4 == 0 && axisOff % 4 == 0 ? 2 : 0;
+                        if (q != 0 && cnt % 4 == 0)
+                            yield return ND("concat_ax4", [Bind(iv), Bind(n.Out[0])],
+                                PcOf((uint)(cnt / 4), (uint)(q == 1 ? inner / 4 : 1), (uint)(q == 2 ? ishape[axis] / 4 : ishape[axis]),
+                                    (uint)(q == 2 ? dstAxis / 4 : dstAxis), (uint)(q == 2 ? axisOff / 4 : axisOff)),
+                                G((uint)(cnt / 4)), name: "concat_ax");
+                        else
+                            yield return ND("concat_ax", [Bind(iv), Bind(n.Out[0])],
+                                PcOf((uint)cnt, (uint)inner, (uint)ishape[axis], (uint)dstAxis, (uint)axisOff),
+                                G((uint)cnt));
                     }
                     axisOff += ishape[axis];
                 }
@@ -844,9 +880,16 @@ internal sealed class MtlGraphModel : IDisposable
                 int[] si = nhwcIn(0);
                 uint hw = (uint)si[1] * (uint)si[2], c = (uint)si[3], r = (uint)V[n.In[1]].Shape[0];
                 uint gflags = (p.B1 >= 0 ? 1u : 0u) | (p.B2 >= 0 ? 2u : 0u) | (p.Act1 == ActivationKind.Relu ? 4u : 0u) | (p.Hard ? 8u : 0u);
-                yield return ND("se_gate",
-                    [Bind(n.In[0]), Bind(n.In[1], CK.F32), B(p.B1, CK.F32), Bind(n.In[2], CK.F32), B(p.B2, CK.F32), Bind(n.Out[0])],
-                    PcOfF([c, r, hw, gflags], 1f / hw, p.Alpha, p.Beta, p.Offset), (uint)si[0], name: "se_gate");
+                // pass 1: gap_part's per-chunk channel sums over many threadgroups (one threadgroup per
+                // image left most of the GPU idle on detection-size planes); pass 2: means + both FC layers
+                // + gate, one threadgroup per image (as on Vulkan)
+                uint chunks = Math.Min((hw + 255) / 256, 1024u), per = (hw + chunks - 1) / chunks;
+                chunks = (hw + per - 1) / per;
+                MtlBind part = Scratch((ulong)si[0] * chunks * c * 4);
+                yield return ND("gap_part", [Bind(n.In[0]), part], PcOf(c, hw, per), (c + 63) / 64, chunks, (uint)si[0], name: "se_gate");
+                yield return ND("se_gate_part",
+                    [part, Bind(n.In[1], CK.F32), B(p.B1, CK.F32), Bind(n.In[2], CK.F32), B(p.B2, CK.F32), Bind(n.Out[0])],
+                    PcOfF([c, r, chunks, gflags], 1f / hw, p.Alpha, p.Beta, p.Offset), (uint)si[0], name: "se_gate");
                 break;
             }
 
