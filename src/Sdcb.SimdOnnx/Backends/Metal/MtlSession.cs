@@ -14,23 +14,32 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     private readonly MtlGraphModel _graph;
     private readonly ExecPlan _plan;
 
-    internal readonly MtlBuffer Arena;    // shared-memory activation arena
+    private readonly MtlBuffer? _ownArena; // shared-memory activation arena (when not pooled)
+    private readonly MtlArena? _pool;      // grow-only arena shared with the consumer's other sessions
+    private readonly ulong _arenaBytes;
+    /// <summary>The activation arena (a pooled one is resolved per use: it may have been regrown).</summary>
+    internal MtlBuffer Arena => _pool is null ? _ownArena! : _pool.Ensure(_arenaBytes);
     private readonly float[] _inHost, _outHost;
     private readonly ulong _inOff, _outOff;
     private readonly int _inFloats, _outFloats;
     private readonly long[] _inSub;       // each input's element offset into the staged region
     internal int Es => _graph.Es;         // bytes per stored element (2 = fp16)
 
-    internal MtlInferenceSession(MtlDevice dev, ExecPlan plan, MtlGraphModel graph)
+    internal MtlInferenceSession(MtlDevice dev, ExecPlan plan, MtlGraphModel graph, MtlArena? pool = null)
     {
         _dev = dev;
         _plan = plan;
         _graph = graph;
         _graph.Acquire();
 
-        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
-        Arena = dev.NewBuffer((nuint)(graph.ArenaBytes + 64));
-        if (EngineProfile.Enabled) EngineProfile.AddOp("MtlNewArena", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        _arenaBytes = graph.ArenaBytes + 64;
+        _pool = pool;
+        if (pool is null)
+        {
+            long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            _ownArena = dev.NewBuffer((nuint)_arenaBytes);
+            if (EngineProfile.Enabled) EngineProfile.AddOp("MtlNewArena", System.Diagnostics.Stopwatch.GetTimestamp() - t0);
+        }
         // every graph input is staged as one region (inputs are planned back to back)
         (long inFirst, long inCount, _inSub) = plan.InputRegion();
         _inFloats = checked((int)inCount);
@@ -245,16 +254,18 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     {
         bool prof = EngineProfile.Enabled;
         long t0 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        ToStorage(_inHost, (byte*)Arena.Contents + _inOff);
+        MtlBuffer arena = Arena;
+        ToStorage(_inHost, (byte*)arena.Contents + _inOff);
         long t1 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         using var pool = AutoReleasePool.Create();
         var enc = _dev.BeginCommands();
-        RecordCompute(enc);
+        foreach (var d in _graph.Dispatches)
+            RecordOne(enc, _graph, d, arena);
         enc.End();
         long t2 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         enc.CommitAndWait();
         long t3 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        FromStorage((byte*)Arena.Contents + _outOff, _outHost);
+        FromStorage((byte*)arena.Contents + _outOff, _outHost);
         if (prof)
         {
             EngineProfile.AddOp("MtlToStorage", t1 - t0);
@@ -266,7 +277,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
 
     public void Dispose()
     {
-        Arena.Dispose();
+        _ownArena?.Dispose();
         _graph.Release();
     }
 }

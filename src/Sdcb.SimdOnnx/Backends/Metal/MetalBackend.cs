@@ -93,7 +93,7 @@ internal sealed class MetalBackend : IDisposable
             return g;
         }
     }
-    private const int MaxGraphs = 32;
+    private const int MaxGraphs = 256;
 
     /// <summary>Alias: acquires the graph for the caller (caller must Release).</summary>
     internal MtlGraphModel AcquireGraph(OnnxModel m, int[] shape, bool physIo, EngineExtensions? ext = null)
@@ -102,11 +102,26 @@ internal sealed class MetalBackend : IDisposable
     /// <summary>The device's name.</summary>
     public string DeviceName => Dev.Name;
 
-    /// <summary>A session over the graph of <paramref name="m"/> at <paramref name="shape"/> under explicit options.</summary>
-    public MtlInferenceSession NewSession(OnnxModel m, int[] shape, CompileOptions opt)
+    /// <summary>A session over the graph of <paramref name="m"/> at <paramref name="shape"/> under explicit options;
+    /// with <paramref name="arena"/> it borrows that grow-only arena instead of owning one.</summary>
+    public MtlInferenceSession NewSession(OnnxModel m, int[] shape, CompileOptions opt, MtlArena? arena = null)
     {
         MtlGraphModel g = GraphFor(m, shape, opt);
-        try { return new MtlInferenceSession(Dev, g.Plan, g); }
+        try { return new MtlInferenceSession(Dev, g.Plan, g, arena); }
+        finally { g.Release(); }
+    }
+
+    /// <summary>A grow-only arena for sessions that never run concurrently.</summary>
+    public MtlArena CreateArena() => new(Dev);
+
+    /// <summary>A reusable multi-unit batch (see <see cref="MtlBatch"/>).</summary>
+    public MtlBatch CreateBatch() => new(this);
+
+    /// <summary>Output shape of the graph of <paramref name="m"/> at <paramref name="shape"/> (compiles and caches it).</summary>
+    public int[] OutputShape(OnnxModel m, int[] shape, CompileOptions opt)
+    {
+        MtlGraphModel g = GraphFor(m, shape, opt);
+        try { return g.Plan.Values[g.Plan.OutputValue].Shape; }
         finally { g.Release(); }
     }
 
