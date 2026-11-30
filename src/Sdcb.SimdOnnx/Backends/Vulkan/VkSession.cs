@@ -77,6 +77,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     private readonly ulong _inOff, _outOff;
     private readonly int _inFloats, _outFloats;
     private readonly long[] _inSub;       // each input's element offset into the staged region
+    private readonly long[] _outSub;      // each output's element offset into the staged output region
     private readonly int _es;             // bytes per stored element (2 = fp16 storage)
     internal bool F16 => _es == 2;
 
@@ -91,9 +92,11 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         // every graph input is staged as one region (inputs are planned back to back)
         (long inFirst, long inCount, _inSub) = plan.InputRegion();
         _inFloats = checked((int)inCount);
-        _outFloats = checked((int)plan.Values[plan.OutputValue].ElementCount);
+        // every graph output is copied back as one region (several outputs are planned back to back)
+        (long outFirst, long outCount, _outSub) = plan.OutputRegion();
+        _outFloats = checked((int)outCount);
         _inOff = (ulong)inFirst * (ulong)_es;
-        _outOff = (ulong)plan.BufOffset[plan.Values[plan.OutputValue].Buf] * (ulong)_es;
+        _outOff = (ulong)outFirst * (ulong)_es;
         if (shared is not null)
         {
             shared.Ensure(graph.ArenaBytes + 64, StageInBytes, StageOutBytes, _inFloats, _outFloats);
@@ -170,7 +173,17 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     /// <summary>Logical shape of graph input <paramref name="index"/>.</summary>
     public int[] GetInputShape(int index) => _plan.Values[_plan.Inputs[index]].Shape;
     /// <summary>The output tensor after <see cref="Run"/> (the mapped staging buffer; valid until the next run).</summary>
-    public ReadOnlySpan<float> Output => new(_stageOutMap, _outFloats);
+    public ReadOnlySpan<float> Output => GetOutput(0);
+    /// <summary>Number of graph outputs.</summary>
+    public int OutputCount => _outSub.Length;
+    /// <summary>Graph output <paramref name="index"/> (graph order) after <see cref="Run"/>, in the mapped staging
+    /// buffer; valid until the next run.</summary>
+    public ReadOnlySpan<float> GetOutput(int index) =>
+        new(_stageOutMap + _outSub[index], checked((int)_plan.Values[_plan.Outputs[index]].ElementCount));
+    /// <summary>Logical shape of graph output <paramref name="index"/>.</summary>
+    public int[] GetOutputShape(int index) => _plan.Values[_plan.Outputs[index]].Shape;
+    /// <summary>Name of graph output <paramref name="index"/>.</summary>
+    public string GetOutputName(int index) => _plan.OutputName(index);
 
     /// <summary>False once the borrowed buffers were regrown by another session (re-create this one).</summary>
     internal bool BuffersCurrent => _shared is null || _shared.Generation == _sharedGen;

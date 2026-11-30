@@ -198,6 +198,19 @@ internal sealed unsafe class CpuSession : IDisposable
     /// input shape; compiles and binds the plan, so a following <see cref="Run"/> starts at once.</summary>
     public int[] OutputShape(CpuModel? variant = null) => (int[])Bind(variant).OutputShape.Clone();
 
+    /// <summary>Number of graph outputs of <paramref name="variant"/> (default: <see cref="Model"/>).</summary>
+    public int OutputCount(CpuModel? variant = null) => Bind(variant).OutputCount;
+
+    /// <summary>Graph output <paramref name="index"/> of the last <see cref="Run"/> of <paramref name="variant"/>
+    /// (default: <see cref="Model"/>), valid until the next run or reshape.</summary>
+    public ReadOnlySpan<float> GetOutput(int index, CpuModel? variant = null) => Bind(variant).GetOutput(index);
+
+    /// <summary>Logical shape of graph output <paramref name="index"/> for the current input shape.</summary>
+    public int[] GetOutputShape(int index, CpuModel? variant = null) => (int[])Bind(variant).GetOutputShape(index).Clone();
+
+    /// <summary>Name of graph output <paramref name="index"/>.</summary>
+    public string GetOutputName(int index, CpuModel? variant = null) => Bind(variant).GetOutputName(index);
+
     private InferenceSession Bind(CpuModel? variant)
     {
         ThrowIfDisposed();

@@ -173,7 +173,8 @@ internal sealed unsafe class VkBackend : IDisposable
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         ExecPlan plan = GraphCompiler.Compile(m, shape, opt);
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        var g = new VkGraphModel(Dev, plan, F16, constKey: m);
+        // runtime integers (indices, counters) and precision-sensitive values (sampling grids): fp32 storage
+        var g = new VkGraphModel(Dev, plan, F16 && !plan.ExactStorage, constKey: m);
         Stats.Record(t1 - t0, System.Diagnostics.Stopwatch.GetTimestamp() - t1);
         if (Stats.Verbose)
             Console.Error.WriteLine($"[simdonnx] graph {System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m):x8} {string.Join("x", shape)} out={opt.OutputName ?? "-"} {(t1 - t0) * 1000.0 / System.Diagnostics.Stopwatch.Frequency:F2} ms");

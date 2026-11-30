@@ -37,13 +37,31 @@ internal enum ExecOp
     Clip,            // clamp(x, min, max) (ClipP)
     DepthToSpace,    // NCHW [N, C*b*b, H, W] -> [N, C, H*b, W*b] (DepthToSpaceP)
     SpaceToDepth,    // NCHW [N, C, H*b, W*b] -> [N, C*b*b, H, W] (DepthToSpaceP: the inverse channel order)
+    Sink,            // compile-time only: reads the extra graph outputs so passes keep them (removed before planning)
+    Where,           // out = cond != 0 ? x : y, broadcast over In = [cond, x, y]
+    Unary,           // elementwise math (UnaryP: floor, ceil, round, trunc, abs, neg, exp, log, reciprocal, sign, not, ...)
 }
 
 internal enum ActivationKind { None, Relu, Sigmoid, Gelu, HardSwish, Swish }
 
 internal enum PadMode { Constant, Reflect }
 
-internal enum EwOp { Add, Sub, Mul, Div }
+/// <summary>Binary elementwise ops. Comparisons and logic produce 1 / 0 (runtime integers and booleans are
+/// carried as float32, see docs/decisions.md); And / Or / Xor read any non-zero operand as true. Mod has the
+/// divisor's sign (ONNX fmod = 0), FMod the dividend's (fmod = 1).</summary>
+internal enum EwOp { Add, Sub, Mul, Div, Min, Max, Pow, Mod, FMod, Equal, Less, Greater, LessEq, GreaterEq, And, Or, Xor, NotEqual }
+
+/// <summary>Elementwise math of <see cref="ExecOp.Unary"/> (the GPU shaders' mode numbers follow this order).
+/// Not / Bool give 1 / 0 (x == 0 / x != 0), Trunc rounds toward zero (a float → integer Cast).</summary>
+internal enum UnaryKind { Exp, Log, Floor, Ceil, Neg, Abs, Reciprocal, Round, Sign, Sqrt, Pow, Trunc, Not, Bool, Sin, Cos, Softplus }
+
+internal sealed class UnaryP
+{
+    public UnaryKind Kind;
+    /// <summary><see cref="UnaryKind.Pow"/>: the constant exponent.</summary>
+    public float Arg;
+    public override string ToString() => Kind.ToString();
+}
 
 // ---- per-op parameter records (resolved at compile time) ----
 
@@ -211,6 +229,9 @@ internal sealed class CValue
     public int[]? Layout;
     /// <summary>Zero-copy view source (reshape/squeeze/unsqueeze/identity); -1 none.</summary>
     public int AliasOf = -1;
+    /// <summary>Precision-sensitive activation (sampling coordinates, ...): GPU plans holding one use fp32
+    /// storage (<see cref="ExecPlan.ExactStorage"/>). Runtime integers count as exact without the flag.</summary>
+    public bool Exact;
     public bool IsInt => Ints != null;
     public bool IsConst => Ints != null || Floats != null;
     public bool IsActivation => Buf >= 0;
@@ -288,6 +309,26 @@ internal sealed class ExecPlan
     /// back in input order at the start of the input region.</summary>
     public int[] InputValues = [];
     public required int OutputValue;
+    /// <summary>Every graph output, in graph order (OutputValues[0] == OutputValue). With more than one,
+    /// their buffers sit back to back, in output order, in a region of their own at the end of the arena.</summary>
+    public int[] OutputValues = [];
+    /// <summary>Graph output names, in graph order (the ONNX names; the planned values may be renamed copies).</summary>
+    public string[] OutputNames = [];
+
+    /// <summary>Name of graph output <paramref name="index"/>.</summary>
+    internal string OutputName(int index) => index < OutputNames.Length ? OutputNames[index] : Values[Outputs[index]].Name;
+    /// <summary>
+    /// Some activation carries integers (indices, counters, positions: an integer ONNX type other than bool) at
+    /// runtime. They are float32 values, exact up to 2^24; fp16 storage is exact only up to 2048, so GPU backends
+    /// run such a plan with fp32 storage (Vulkan) or refuse it (Metal, fp16 only). See docs/decisions.md.
+    /// </summary>
+    public bool RuntimeIntegers;
+    /// <summary>
+    /// Some activation must keep fp32 precision on the GPU (<see cref="CValue.Exact"/>, or a runtime integer):
+    /// Vulkan then compiles the whole graph with fp32 storage. Metal (fp16 only) runs such a plan in fp16 unless
+    /// it carries <see cref="RuntimeIntegers"/>, which it refuses.
+    /// </summary>
+    public bool ExactStorage;
     /// <summary>Rank-4 activations stored channels-last (layout pass ran).</summary>
     public bool Nhwc;
     /// <summary>Input/output stay in plan layout (no boundary relayout); else logical NCHW.</summary>
@@ -297,6 +338,26 @@ internal sealed class ExecPlan
 
     /// <summary>Graph inputs, in graph order (plans built before multi-input support: the one input).</summary>
     internal int[] Inputs => InputValues.Length > 0 ? InputValues : [InputValue];
+
+    /// <summary>Graph outputs, in graph order.</summary>
+    internal int[] Outputs => OutputValues.Length > 0 ? OutputValues : [OutputValue];
+
+    /// <summary>Arena span [first, first + count) in elements holding every output and each output's element
+    /// offset into it (one output: just its buffer).</summary>
+    internal (long first, long count, long[] offsets) OutputRegion()
+    {
+        int[] outs = Outputs;
+        long first = long.MaxValue, end = 0;
+        foreach (int v in outs) first = Math.Min(first, BufOffset[Values[v].Buf]);
+        var offs = new long[outs.Length];
+        for (int k = 0; k < outs.Length; k++)
+        {
+            long o = BufOffset[Values[outs[k]].Buf];
+            offs[k] = o - first;
+            end = Math.Max(end, o + Values[outs[k]].ElementCount);
+        }
+        return (first, end - first, offs);
+    }
 
     /// <summary>Arena span [first, end) in elements holding every input (input buffers are planned back to
     /// back, input 0 first) and each input's element offset into it.</summary>

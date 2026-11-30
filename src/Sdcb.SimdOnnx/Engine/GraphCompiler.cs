@@ -31,6 +31,13 @@ internal static class GraphCompiler
         && cp.Strides.All(s => s == 1) && cp.Dilations.All(d => d == 1)
         && cp.Act is ActivationKind.None or ActivationKind.Relu;
 
+    internal static int[] ResolveReshapeShape(int[] inShape, long[] spec, bool allowZero, int inElems) =>
+        Compiler.ResolveReshape(inShape, spec, allowZero, inElems);
+
+    internal static void SliceRange(int[] inShape, long[] starts, long[] ends, long[] axes, long[] steps,
+        out int[] outShape, out int[] st, out int[] en, out int[] step) =>
+        Compiler.SliceBounds(inShape, starts, ends, axes, steps, out outShape, out st, out en, out step);
+
     private sealed class Compiler
     {
         private readonly OnnxModel _m;
@@ -113,7 +120,7 @@ internal static class GraphCompiler
             foreach (OnnxTensorData t in g.Initializers)
             {
                 int[] dims = t.DimsArray();
-                if (t.DataType == OnnxTensorData.TypeFloat)
+                if (ConstFold.IsFloatType(t.DataType))
                     AddValue(new CValue { Name = t.Name, Shape = dims, DType = 1, Floats = t.AsFloats() });
                 else
                     AddValue(new CValue { Name = t.Name, Shape = dims, DType = t.DataType, Ints = t.AsInt64s() });
@@ -149,20 +156,61 @@ internal static class GraphCompiler
             {
                 if (!_byName.TryGetValue(outName, out int ov))
                     throw new ArgumentException($"Tensor '{outName}' is not produced by the graph.", nameof(opt));
-                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], ov, opt);
+                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [ov], opt);
             }
-            if (g.Outputs.Count != 1) throw new NotSupportedException("Expected single graph output.");
-            int outputValue = _byName[g.Outputs[0].Name];
+            if (g.Outputs.Count == 0) throw new NotSupportedException("The graph has no output.");
+            if (g.Outputs.Count == 1)
+                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [_byName[g.Outputs[0].Name]], opt);
+            int[] outputValues = new int[g.Outputs.Count];
+            for (int k = 0; k < outputValues.Length; k++)
+            {
+                if (!_byName.TryGetValue(g.Outputs[k].Name, out int ov))
+                    throw new InvalidDataException($"Graph output '{g.Outputs[k].Name}' is not produced.");
+                outputValues[k] = MaterializeOutput(ov, g.Outputs[k].Name, outputValues.AsSpan(0, k));
+            }
+            ExecPlan multi = FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], outputValues, opt);
+            multi.OutputNames = g.Outputs.Select(o => o.Name).ToArray();
+            return multi;
+        }
 
-            return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], outputValue, opt);
+        /// <summary>
+        /// One of several graph outputs as a runtime value with a buffer of its own: a constant (folded shape
+        /// math, e.g. a detection count) becomes a value the plan writes on every run, and an output that shares
+        /// its buffer with a graph input or an earlier output gets a copy.
+        /// </summary>
+        private int MaterializeOutput(int v, string name, ReadOnlySpan<int> earlier)
+        {
+            CValue x = V(v);
+            bool shared = false;
+            if (x.Buf >= 0)
+            {
+                foreach (int i in _inputValues) shared |= V(i).Buf == x.Buf;
+                foreach (int o in earlier) shared |= V(o).Buf == x.Buf;
+                if (!shared) return v;
+            }
+            else
+            {
+                float[] data = x.Floats ?? x.Ints?.Select(i => (float)i).ToArray()
+                    ?? throw new InvalidDataException($"Graph output '{name}' has no value.");
+                v = AddValue(new CValue { Name = name + "__const", Shape = x.Shape, DType = 1, Floats = data });
+            }
+            // x + 0: a plain copy that every backend runs (a broadcast scalar operand)
+            int zero = AddValue(new CValue { Name = name + "__zero", Shape = [], DType = 1, Floats = [0f] });
+            return Emit(ExecOp.Elementwise, [v, zero], ActivationValue(name + "__out", V(v).Shape), new EwP { Op = EwOp.Add },
+                new OnnxNodeData { Name = name, OpType = "Output" });
         }
 
         // ---------- fusion + buffer planning ----------
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private static ExecPlan FuseAndPlan(OnnxModel model, List<ExecNode> nodes, List<CValue> values,
-            List<int> bufSize, int[] inputValues, int outputValue, CompileOptions opt)
+            List<int> bufSize, int[] inputValues, int[] outputValues, CompileOptions opt)
         {
             int inputValue = inputValues[0];
+            int outputValue = outputValues[0];
+            // extra outputs: a sink node reads them, so the passes see them as used and keep them
+            ExecNode? sink = outputValues.Length > 1
+                ? new ExecNode { Op = ExecOp.Sink, In = outputValues.Skip(1).ToArray(), Out = [], Name = "outputs" } : null;
+            if (sink is not null) nodes.Add(sink);
             // fusion passes operate on the logical graph and are layout-blind;
             // physical layout is decided afterwards by LayoutPlanner
             Prune(nodes, values, outputValue);
@@ -184,7 +232,14 @@ internal static class GraphCompiler
                 FuseMemory(nodes, values, outputValue, opt.Gpu);
             }
 
-            PlanArena(nodes, values, bufSize, inputValues, outputValue, opt.ReleaseInputs,
+            if (sink is not null)
+            {
+                // the layout pass may have pointed the sink at relayouted copies
+                outputValues = [outputValue, .. sink.In];
+                nodes.Remove(sink);
+            }
+            else outputValues = [outputValue];   // the layout pass may have replaced it with a relayouted copy
+            PlanArena(nodes, values, bufSize, inputValues, outputValues, opt.ReleaseInputs,
                 out int[] offsets, out int arenaFloats);
             if (Env.Flag("DUMP") == "2")
             {
@@ -220,6 +275,9 @@ internal static class GraphCompiler
                 InputValue = inputValue,
                 InputValues = inputValues,
                 OutputValue = outputValue,
+                OutputValues = outputValues,
+                RuntimeIntegers = nodes.Any(nd => nd.Out.Any(o => values[o].Buf >= 0 && IsIntegerType(values[o].DType))),
+                ExactStorage = nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Buf >= 0 && (values[o].Exact || IsIntegerType(values[o].DType)))),
                 Nhwc = opt.Nhwc,
                 PhysicalIo = opt.Nhwc && opt.PhysicalIo,
                 Options = opt,
@@ -237,6 +295,7 @@ internal static class GraphCompiler
             for (int i = nodes.Count - 1; i >= 0; i--)
             {
                 ExecNode n = nodes[i];
+                if (n.Op == ExecOp.Sink) keep[i] = true;
                 foreach (int o in n.Out)
                     if (live.Contains(o)) { keep[i] = true; break; }
                 if (!keep[i]) continue;
@@ -1334,10 +1393,11 @@ internal static class GraphCompiler
         /// <summary>Lifetime-based arena packing (def-order, free-list reuse).</summary>
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private static void PlanArena(List<ExecNode> nodes, List<CValue> values,
-            List<int> bufSize, int[] inputValues, int outputValue, bool releaseInputs,
+            List<int> bufSize, int[] inputValues, int[] outputValues, bool releaseInputs,
             out int[] offsets, out int arenaFloats)
         {
             int inputValue = inputValues[0];
+            int outputValue = outputValues[0];
             int bufCount = bufSize.Count;
             // 32 floats: 128 B in fp32, 64 B in fp16 — GPU arena offsets bind as storage-buffer descriptors,
             // which must honour minStorageBufferOffsetAlignment (64 B on most desktop GPUs)
@@ -1380,9 +1440,19 @@ internal static class GraphCompiler
                 if (!releaseInputs) use[ib] = nodes.Count;
             }
             use[outputBuf] = nodes.Count;
+            // several outputs: each gets a slot of its own in a region after everything else (placed below)
+            var outBufs = new List<int>();
+            if (outputValues.Length > 1)
+                foreach (int ov in outputValues)
+                {
+                    int ob = values[ov].Buf;
+                    if (ob < 0 || outBufs.Contains(ob) || inRank[ob] != int.MaxValue)
+                        throw new InvalidOperationException($"Output '{values[ov].Name}' has no buffer of its own.");
+                    outBufs.Add(ob);
+                }
 
             var order = Enumerable.Range(0, bufCount)
-                .Where(b => def[b] != int.MaxValue)
+                .Where(b => def[b] != int.MaxValue && !outBufs.Contains(b))
                 .OrderBy(b => def[b]).ThenBy(b => inRank[b]).ThenByDescending(b => bufSize[b]).ToList();
             var active = new List<int>();   // placed buf ids still live
             var free = new List<(int off, int size)>();
@@ -1457,6 +1527,11 @@ internal static class GraphCompiler
                     arenaFloats = top;
                 }
             }
+            foreach (int ob in outBufs)
+            {
+                offsets[ob] = arenaFloats;
+                arenaFloats += AlignUp(bufSize[ob]);
+            }
             if (Env.Flag("DUMP") == "3")
             {
                 long peak = 0; int at = -1;
@@ -1473,17 +1548,85 @@ internal static class GraphCompiler
             }
         }
 
-        private static readonly HashSet<string> IntOps = new(StringComparer.Ordinal)
-            { "Squeeze", "Unsqueeze", "Div", "Mod", "Add", "Sub", "Mul", "Reshape",
-              "Concat", "Slice", "Gather", "Cast", "Floor", "Ceil", "Neg", "Abs",
-              "Min", "Max", "Equal", "Less", "Where", "ConstantOfShape", "Expand",
-              "Identity", "Tile" };
+        /// <summary>An integer ONNX element type other than bool (bool 0 / 1 is exact in any float format).</summary>
+        private static bool IsIntegerType(int dt) => dt is OnnxTensorData.TypeUInt8 or OnnxTensorData.TypeInt8
+            or OnnxTensorData.TypeUInt16 or OnnxTensorData.TypeInt16 or OnnxTensorData.TypeInt32 or OnnxTensorData.TypeInt64
+            or OnnxTensorData.TypeUInt32 or OnnxTensorData.TypeUInt64;
 
-        private bool AllInputsInt(OnnxNodeData n)
+        private bool AllInputsConst(OnnxNodeData n)
         {
             foreach (string s in n.Inputs)
-                if (s.Length != 0 && !V(_byName[s]).IsInt) return false;
+                if (s.Length != 0 && !V(Input(n.Inputs.IndexOf(s), n)).IsConst) return false;
             return true;
+        }
+
+        /// <summary>Evaluates a node over constant inputs (<see cref="ConstFold"/>) and binds its outputs as constants.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void Fold(OnnxNodeData n)
+        {
+            string op = n.OpType;
+            CValue x0 = V(Input(0, n));
+            // views of a constant keep its array: packed-weight caches and GPU const pools match by reference
+            if (op is "Identity" or "Dropout" or "Reshape" or "Squeeze" or "Unsqueeze" or "Flatten")
+            {
+                int[] shape = op switch
+                {
+                    "Reshape" => ResolveReshape(x0.Shape, V(Input(1, n)).Ints!, n.IntAttr("allowzero") == 1, checked((int)x0.ElementCount)),
+                    "Squeeze" => SqueezeShape(x0.Shape, IntsArg(n, 1, "axes")),
+                    "Unsqueeze" => UnsqueezeShape(x0.Shape, IntsArg(n, 1, "axes")!),
+                    "Flatten" => FlattenShape(x0.Shape, n.IntAttr("axis", 1)),
+                    _ => x0.Shape,
+                };
+                AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x0.DType, Floats = x0.Floats, Ints = x0.Ints });
+                return;
+            }
+            var ins = new ConstTensor?[n.Inputs.Count];
+            for (int i = 0; i < ins.Length; i++)
+            {
+                if (n.Inputs[i].Length == 0) continue;
+                CValue v = V(Input(i, n));
+                double[] d = v.Floats is { } f ? Array.ConvertAll(f, e => (double)e) : Array.ConvertAll(v.Ints!, e => (double)e);
+                ins[i] = new ConstTensor(v.Shape, d, v.Floats is not null ? OnnxTensorData.TypeFloat : v.DType);
+            }
+            ConstTensor[] outs = ConstFold.Eval(n, ins, _m.Opset);
+            for (int k = 0; k < outs.Length && k < n.Outputs.Count; k++)
+            {
+                if (n.Outputs[k].Length == 0) continue;
+                ConstTensor t = outs[k];
+                if (t.IsFloat)
+                    AddValue(new CValue
+                    {
+                        Name = n.Outputs[k], Shape = t.Shape, DType = 1,
+                        Floats = _m.Intern(n.Outputs[k] + "__fold", Array.ConvertAll(t.Data, e => (float)e)),
+                    });
+                else
+                    AddValue(new CValue { Name = n.Outputs[k], Shape = t.Shape, DType = t.DType, Ints = Array.ConvertAll(t.Data, e => (long)e) });
+            }
+        }
+
+        private static int[] SqueezeShape(int[] s, long[]? axes)
+        {
+            if (axes is null || axes.Length == 0) return s.Where(d => d != 1).ToArray();
+            int r = s.Length;
+            var ax = axes.Select(a => (int)(a < 0 ? a + r : a)).ToHashSetCompat();
+            return s.Where((_, i) => !ax.Contains(i)).ToArray();
+        }
+
+        private static int[] UnsqueezeShape(int[] s, long[] axes)
+        {
+            int r = s.Length + axes.Length;
+            var ax = axes.Select(a => (int)(a < 0 ? a + r : a)).ToHashSetCompat();
+            int[] o = new int[r];
+            for (int i = 0, k = 0; i < r; i++) o[i] = ax.Contains(i) ? 1 : s[k++];
+            return o;
+        }
+
+        private static int[] FlattenShape(int[] s, long axis)
+        {
+            int a = (int)(axis < 0 ? axis + s.Length : axis);
+            int outer = 1, inner = 1;
+            for (int i = 0; i < s.Length; i++) { if (i < a) outer *= s[i]; else inner *= s[i]; }
+            return [outer, inner];
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -1517,7 +1660,7 @@ internal static class GraphCompiler
                 OnnxAttributeData? a = n.Attr("value");
                 if (a?.Tensor is OnnxTensorData t)
                 {
-                    if (t.DataType == OnnxTensorData.TypeFloat)
+                    if (ConstFold.IsFloatType(t.DataType))
                         AddValue(new CValue { Name = n.Outputs[0], Shape = t.DimsArray(), DType = 1, Floats = t.AsFloats() });
                     else
                         AddValue(new CValue { Name = n.Outputs[0], Shape = t.DimsArray(), DType = t.DataType, Ints = t.AsInt64s() });
@@ -1526,11 +1669,10 @@ internal static class GraphCompiler
                 throw new NotSupportedException("Constant without tensor value.");
             }
 
-            // int-only evaluation: if every present input is a const int tensor
-            // and the op is elementwise/shape math, evaluate now.
-            if (IntOps.Contains(op) && AllInputsInt(n))
+            // constant folding: every present input is a compile-time constant (weights, folded shape math)
+            if (ConstFold.Ops.Contains(op) && AllInputsConst(n))
             {
-                EvalInt(n);
+                Fold(n);
                 return;
             }
             // ---- float ops ----
@@ -1552,8 +1694,20 @@ internal static class GraphCompiler
                 case "Reshape": EmitReshape(n); break;
                 case "Squeeze": EmitSqueeze(n); break;
                 case "Unsqueeze": EmitUnsqueeze(n); break;
-                case "Add" or "Sub" or "Mul" or "Div": EmitElementwise(n, op); break;
-                case "Identity": Alias(n); break;
+                case "Add" or "Sub" or "Mul" or "Div" or "Max" or "Min" or "Sum" or "Mod" or "Equal" or "Less" or "Greater"
+                    or "LessOrEqual" or "GreaterOrEqual" or "And" or "Or" or "Xor":
+                    EmitElementwise(n, op);
+                    break;
+                case "Identity" or "Dropout": Alias(n); break;
+                case "Not" or "Neg" or "Abs" or "Floor" or "Ceil" or "Round" or "Exp" or "Log" or "Reciprocal" or "Sign"
+                    or "Sin" or "Cos" or "Softplus":
+                    EmitUnaryMath(n);
+                    break;
+                case "Cast": EmitCast(n); break;
+                case "Where": EmitWhere(n); break;
+                case "Expand": EmitExpand(n); break;
+                case "Tile": EmitTile(n); break;
+                case "Flatten": EmitFlatten(n); break;
                 case "HardSigmoid":
                     Emit(ExecOp.HardSigmoid, [Input(0, n)], ActivationValue(n.Outputs[0], V(Input(0, n)).Shape),
                         new HardSigmoidP { Alpha = n.FloatAttr("alpha", 0.2f), Beta = n.FloatAttr("beta", 0.5f) }, n);
@@ -1579,152 +1733,6 @@ internal static class GraphCompiler
             }
         }
 
-        // ---------- int evaluation ----------
-        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-        private void EvalInt(OnnxNodeData n)
-        {
-            string op = n.OpType;
-            CValue In(int i) => V(Input(i, n));
-            CValue Out(long[] data, int[] shape)
-            {
-                var v = new CValue { Name = n.Outputs[0], Shape = shape, DType = 7, Ints = data };
-                AddValue(v);
-                return v;
-            }
-            switch (op)
-            {
-                case "Squeeze":
-                {
-                    CValue x = In(0);
-                    long[]? axes = IntsArg(n, 1, "axes");
-                    int[] shape;
-                    if (axes is null)
-                        shape = x.Shape.Where(d => d != 1).ToArray();
-                    else
-                    {
-                        var dims = x.Shape.ToList();
-                        foreach (long a in axes.OrderByDescending(v => v))
-                        {
-                            int ax = (int)(a < 0 ? a + dims.Count : a);
-                            if (dims[ax] != 1) throw new InvalidDataException("Squeeze axis not 1.");
-                            dims.RemoveAt(ax);
-                        }
-                        shape = dims.ToArray();
-                    }
-                    Out(x.Ints!, shape);
-                    return;
-                }
-                case "Unsqueeze":
-                {
-                    CValue x = In(0);
-                    long[] axes = IntsArg(n, 1, "axes")!;
-                    var dims = x.Shape.ToList();
-                    foreach (long a in axes.OrderBy(v => v))
-                    {
-                        int ax = (int)(a < 0 ? a + dims.Count + 1 : a);
-                        dims.Insert(ax, 1);
-                    }
-                    Out(x.Ints!, dims.ToArray());
-                    return;
-                }
-                case "Reshape":
-                {
-                    CValue x = In(0);
-                    long[] spec = In(1).Ints!;
-                    bool allowZero = n.IntAttr("allowzero") == 1;
-                    Out(x.Ints!, ResolveReshape(x.Shape, spec, allowZero, x.Ints!.Length));
-                    return;
-                }
-                case "Concat":
-                {
-                    int axis = (int)n.IntAttr("axis");
-                    var inputs = Inputs(n).Select(V).ToArray();
-                    int rank = inputs[0].Shape.Length;
-                    if (axis < 0) axis += rank;
-                    int[] shape = (int[])inputs[0].Shape.Clone();
-                    shape[axis] = inputs.Sum(v => v.Shape[axis]);
-                    long[] data = IntConcat(inputs.Select(v => v.Ints!).ToArray(),
-                        inputs.Select(v => v.Shape).ToArray(), axis, shape);
-                    Out(data, shape);
-                    return;
-                }
-                case "Slice":
-                {
-                    CValue x = In(0);
-                    long[] starts = IntsArg(n, 1, "starts")!;
-                    long[] ends = IntsArg(n, 2, "ends") ?? x.Shape.Select(d => (long)d).ToArray();
-                    long[] axes = IntsArg(n, 3, "axes") ?? Enumerable.Range(0, starts.Length).Select(i => (long)i).ToArray();
-                    long[] steps = IntsArg(n, 4, "steps") ?? starts.Select(_ => 1L).ToArray();
-                    SliceBounds(x.Shape, starts, ends, axes, steps,
-                        out int[] outShape, out int[] st, out int[] en, out int[] stepI);
-                    long[] data = IntSlice(x.Ints!, x.Shape,
-                        axes.Select(a => (int)(a < 0 ? a + x.Shape.Length : a)).ToArray(), st, stepI, outShape);
-                    Out(data, outShape);
-                    return;
-                }
-                case "Gather":
-                {
-                    CValue x = In(0); CValue idx = In(1);
-                    int axis = (int)n.IntAttr("axis");
-                    if (axis < 0) axis += x.Shape.Length;
-                    if (x.Shape.Length != 1 || axis != 0) throw new NotSupportedException("Gather eval supports 1-D axis 0.");
-                    long len = x.Ints!.Length;
-                    Out(idx.Ints!.Select(i => i >= -len && i < len ? x.Ints![checked((int)(i < 0 ? i + len : i))]
-                        : throw new InvalidDataException($"Gather '{n.Name}': index {i} out of range {len}.")).ToArray(), idx.Shape);
-                    return;
-                }
-                case "Identity":
-                {
-                    CValue x = In(0);
-                    Out(x.Ints!, x.Shape);
-                    return;
-                }
-                case "Add" or "Sub" or "Mul" or "Div" or "Mod" or "Min" or "Max":
-                {
-                    long[] a = In(0).Ints!, b = In(1).Ints!;
-                    long[] r = new long[Math.Max(a.Length, b.Length)];
-                    for (int i = 0; i < r.Length; i++)
-                    {
-                        long av = a.Length == 1 ? a[0] : a[i], bv = b.Length == 1 ? b[0] : b[i];
-                        r[i] = op switch
-                        {
-                            "Add" => av + bv, "Sub" => av - bv, "Mul" => av * bv,
-                            "Div" => av / bv, "Mod" => ((av % bv) + bv) % bv,
-                            "Min" => Math.Min(av, bv), _ => Math.Max(av, bv),
-                        };
-                    }
-                    int[] shape = In(0).Shape.Length >= In(1).Shape.Length ? In(0).Shape : In(1).Shape;
-                    Out(r, shape);
-                    return;
-                }
-                case "Neg" or "Abs" or "Floor" or "Ceil":
-                {
-                    long[] a = In(0).Ints!;
-                    // Floor/Ceil on ints are identity
-                    long[] r = a.Select(v => op == "Neg" ? -v : op == "Abs" ? Math.Abs(v) : v).ToArray();
-                    Out(r, In(0).Shape);
-                    return;
-                }
-                case "Cast":
-                {
-                    // int→int casts are identity (dtype only tracked loosely); int→float becomes a float const
-                    CValue x = In(0);
-                    int to = (int)n.IntAttr("to");
-                    if (to == 1)
-                        AddValue(new CValue
-                        {
-                            Name = n.Outputs[0], Shape = x.Shape, DType = 1,
-                            Floats = _m.Intern(n.Outputs[0] + "__cast", x.Ints!.Select(v => (float)v).ToArray()),
-                        });
-                    else
-                        Out(x.Ints!, x.Shape);
-                    return;
-                }
-                default:
-                    throw new NotSupportedException($"Int eval for '{op}' not implemented (node '{n.Name}').");
-            }
-        }
-
         // ---------- float ops ----------
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private CValue ActivationValue(string name, int[] shape)
@@ -1738,7 +1746,7 @@ internal static class GraphCompiler
         private void Alias(OnnxNodeData n)
         {
             CValue x = V(Input(0, n));
-            AddValue(new CValue { Name = n.Outputs[0], Shape = x.Shape, DType = 1, Buf = x.Buf, Floats = x.Floats, Ints = x.Ints, AliasOf = x.Buf >= 0 ? Input(0, n) : -1 });
+            AddValue(new CValue { Name = n.Outputs[0], Shape = x.Shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, Ints = x.Ints, AliasOf = x.Buf >= 0 ? Input(0, n) : -1 });
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -1960,10 +1968,23 @@ internal static class GraphCompiler
         private void EmitPow(OnnxNodeData n)
         {
             CValue e = V(Input(1, n));
-            if (e.Floats is not { Length: 1 } f || f[0] != 2f)
-                throw new NotSupportedException($"Pow '{n.Name}': only a constant exponent of 2.");
             CValue x = V(Input(0, n));
-            Emit(ExecOp.Elementwise, [Input(0, n), Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new EwP { Op = EwOp.Mul }, n);
+            if (e.IsConst && e.ElementCount == 1)
+            {
+                float p = e.Floats is { } ef ? ef[0] : e.Ints![0];
+                if (p == 2f)
+                {
+                    // x · x: the elementwise fast paths (and the fusions that look for it)
+                    Emit(ExecOp.Elementwise, [Input(0, n), Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new EwP { Op = EwOp.Mul }, n);
+                    return;
+                }
+                if (p == 0.5f)
+                {
+                    Emit(ExecOp.Sqrt, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), null, n);
+                    return;
+                }
+            }
+            EmitElementwise(n, "Pow");
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -2239,11 +2260,223 @@ internal static class GraphCompiler
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private void EmitElementwise(OnnxNodeData n, string op)
         {
-            int a = Input(0, n), b = Input(1, n);
+            var eop = op switch
+            {
+                "Add" or "Sum" => EwOp.Add, "Sub" => EwOp.Sub, "Mul" => EwOp.Mul, "Div" => EwOp.Div,
+                "Max" => EwOp.Max, "Min" => EwOp.Min, "Pow" => EwOp.Pow,
+                "Mod" => n.IntAttr("fmod") == 1 ? EwOp.FMod : EwOp.Mod,
+                "Equal" => EwOp.Equal, "Less" => EwOp.Less, "Greater" => EwOp.Greater,
+                "LessOrEqual" => EwOp.LessEq, "GreaterOrEqual" => EwOp.GreaterEq,
+                "And" => EwOp.And, "Or" => EwOp.Or, "Xor" => EwOp.Xor,
+                _ => throw new NotSupportedException(op),
+            };
+            bool logic = eop >= EwOp.Equal;
+            int dtype = logic ? OnnxTensorData.TypeBool : V(Input(0, n)).DType;
+            // variadic Max / Min / Sum: a chain of binary ops
+            int acc = FloatOperand(Input(0, n));
+            int last = n.Inputs.Count - 1;
+            if (last == 0) { AddValue(new CValue { Name = n.Outputs[0], Shape = V(acc).Shape, DType = V(acc).DType, Buf = V(acc).Buf, Floats = V(acc).Floats, AliasOf = V(acc).Buf >= 0 ? acc : -1 }); return; }
+            bool truncDiv = eop == EwOp.Div && !ConstFold.IsFloatType(V(Input(0, n)).DType) && V(Input(0, n)).DType != 0;
+            for (int i = 1; i <= last; i++)
+            {
+                string name = i == last && !truncDiv ? n.Outputs[0] : $"{n.Outputs[0]}__ew{i}";
+                acc = EmitBinary(eop, acc, FloatOperand(Input(i, n)), name, dtype, n);
+            }
+            // integer Div truncates toward zero
+            if (truncDiv)
+                Emit(ExecOp.Unary, [acc], TypedValue(n.Outputs[0], V(acc).Shape, dtype), new UnaryP { Kind = UnaryKind.Trunc }, n);
+        }
+
+        /// <summary>One binary elementwise node a op b → value <paramref name="name"/> (rank above 4 runs on merged-dim views).</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private int EmitBinary(EwOp eop, int a, int b, string name, int dtype, OnnxNodeData n)
+        {
             CValue va = V(a), vb = V(b);
             int[] shape = BroadcastShape(va.Shape, vb.Shape);
-            var eop = op switch { "Add" => EwOp.Add, "Sub" => EwOp.Sub, "Mul" => EwOp.Mul, "Div" => EwOp.Div, _ => throw new() };
-            Emit(ExecOp.Elementwise, [a, b], ActivationValue(n.Outputs[0], shape), new EwP { Op = eop }, n);
+            if (shape.Length > 4 && CollapseBroadcast(shape, [va.Shape, vb.Shape]) is { } cs)
+            {
+                // kernels (GPU ones in particular) take rank <= 4: run on views with merged dims
+                int ra = ViewAs(a, cs.Operands[0], name + "__ewa");
+                int rb = ViewAs(b, cs.Operands[1], name + "__ewb");
+                int ro = Emit(ExecOp.Elementwise, [ra, rb], TypedValue(name + "__ew", cs.Out, dtype), new EwP { Op = eop }, n);
+                return AddValue(new CValue { Name = name, Shape = shape, DType = dtype, Buf = V(ro).Buf, AliasOf = ro });
+            }
+            return Emit(ExecOp.Elementwise, [a, b], TypedValue(name, shape, dtype), new EwP { Op = eop }, n);
+        }
+
+        /// <summary>An activation value carrying ONNX element type <paramref name="dtype"/> (stored as float32).</summary>
+        private CValue TypedValue(string name, int[] shape, int dtype)
+        {
+            CValue v = ActivationValue(name, shape);
+            v.DType = dtype == 0 ? 1 : dtype;
+            return v;
+        }
+
+        /// <summary>The operand as runtime kernels read it: an integer constant becomes a float constant (runtime
+        /// integers are float32), anything else is returned as is.</summary>
+        private int FloatOperand(int v)
+        {
+            CValue x = V(v);
+            if (x.Ints is null || x.Floats is not null) return v;
+            return AddValue(new CValue
+            {
+                Name = x.Name + "__f32", Shape = x.Shape, DType = x.DType,
+                Floats = _m.Intern(x.Name + "__f32", Array.ConvertAll(x.Ints, e => (float)e)),
+            });
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitUnaryMath(OnnxNodeData n)
+        {
+            CValue x = V(Input(0, n));
+            UnaryKind k = n.OpType switch
+            {
+                "Not" => UnaryKind.Not, "Neg" => UnaryKind.Neg, "Abs" => UnaryKind.Abs, "Floor" => UnaryKind.Floor,
+                "Ceil" => UnaryKind.Ceil, "Round" => UnaryKind.Round, "Exp" => UnaryKind.Exp, "Log" => UnaryKind.Log,
+                "Reciprocal" => UnaryKind.Reciprocal, "Sign" => UnaryKind.Sign, "Sin" => UnaryKind.Sin,
+                "Cos" => UnaryKind.Cos, "Softplus" => UnaryKind.Softplus,
+                _ => throw new NotSupportedException(n.OpType),
+            };
+            int dtype = k == UnaryKind.Not ? OnnxTensorData.TypeBool : x.DType;
+            Emit(ExecOp.Unary, [Input(0, n)], TypedValue(n.Outputs[0], x.Shape, dtype), new UnaryP { Kind = k }, n);
+        }
+
+        /// <summary>Cast of a runtime value: floats and integers are both float32 at runtime, so only a float → integer
+        /// cast (truncation) and a cast to bool (x != 0) do work; the rest are zero-copy views.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitCast(OnnxNodeData n)
+        {
+            int xi = Input(0, n);
+            CValue x = V(xi);
+            int to = (int)n.IntAttr("to");
+            // a bool cast to an integer type still holds 0 / 1: keep it typed bool (exact in fp16 storage too)
+            if (x.DType == OnnxTensorData.TypeBool && !ConstFold.IsFloatType(to)) to = OnnxTensorData.TypeBool;
+            bool fromFloat = ConstFold.IsFloatType(x.DType) || x.DType == 0;
+            UnaryKind? k = to == OnnxTensorData.TypeBool ? (x.DType == OnnxTensorData.TypeBool ? null : UnaryKind.Bool)
+                : ConstFold.IsFloatType(to) ? null
+                : fromFloat ? UnaryKind.Trunc : null;
+            if (k is { } kind)
+            {
+                Emit(ExecOp.Unary, [xi], TypedValue(n.Outputs[0], x.Shape, to), new UnaryP { Kind = kind }, n);
+                return;
+            }
+            AddValue(new CValue { Name = n.Outputs[0], Shape = x.Shape, DType = to, Buf = x.Buf, AliasOf = xi });
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitWhere(OnnxNodeData n)
+        {
+            int c = FloatOperand(Input(0, n)), a = FloatOperand(Input(1, n)), b = FloatOperand(Input(2, n));
+            int[] shape = BroadcastShape(BroadcastShape(V(c).Shape, V(a).Shape), V(b).Shape);
+            int dtype = V(a).DType;
+            if (shape.Length > 4 && CollapseBroadcast(shape, [V(c).Shape, V(a).Shape, V(b).Shape]) is { } cs)
+            {
+                string name = n.Outputs[0];
+                int rc = ViewAs(c, cs.Operands[0], name + "__wc"), ra = ViewAs(a, cs.Operands[1], name + "__wa"), rb = ViewAs(b, cs.Operands[2], name + "__wb");
+                int ro = Emit(ExecOp.Where, [rc, ra, rb], TypedValue(name + "__w", cs.Out, dtype), null, n);
+                AddValue(new CValue { Name = name, Shape = shape, DType = dtype, Buf = V(ro).Buf, AliasOf = ro });
+                return;
+            }
+            Emit(ExecOp.Where, [c, a, b], TypedValue(n.Outputs[0], shape, dtype), null, n);
+        }
+
+        /// <summary>Expand: a broadcast copy (x + 0 over the target shape); a no-op view when the shape stays.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitExpand(OnnxNodeData n)
+        {
+            int xi = FloatOperand(Input(0, n));
+            CValue x = V(xi);
+            int[] target = V(Input(1, n)).Ints?.Select(d => checked((int)d)).ToArray()
+                ?? throw new NotSupportedException($"Expand '{n.Name}': non-constant shape.");
+            int[] shape = BroadcastShape(x.Shape, target);
+            if (shape.SequenceEqual(x.Shape))
+            {
+                AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, AliasOf = x.Buf >= 0 ? xi : -1 });
+                return;
+            }
+            int zero = AddValue(new CValue { Name = n.Outputs[0] + "__zero", Shape = [], DType = 1, Floats = [0f] });
+            if (shape.Length > 4 && CollapseBroadcast(shape, [x.Shape, []]) is { } cs)
+            {
+                int ra = ViewAs(xi, cs.Operands[0], n.Outputs[0] + "__ex");
+                int ro = Emit(ExecOp.Elementwise, [ra, zero], TypedValue(n.Outputs[0] + "__e", cs.Out, x.DType), new EwP { Op = EwOp.Add }, n);
+                AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x.DType, Buf = V(ro).Buf, AliasOf = ro });
+                return;
+            }
+            Emit(ExecOp.Elementwise, [xi, zero], TypedValue(n.Outputs[0], shape, x.DType), new EwP { Op = EwOp.Add }, n);
+        }
+
+        /// <summary>Tile: per tiled axis, a Concat of the copies.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitTile(OnnxNodeData n)
+        {
+            int cur = FloatOperand(Input(0, n));
+            long[] reps = V(Input(1, n)).Ints ?? throw new NotSupportedException($"Tile '{n.Name}': non-constant repeats.");
+            int r = V(cur).Shape.Length;
+            int[] axes = Enumerable.Range(0, r).Where(i => reps[i] != 1).ToArray();
+            if (axes.Length == 0)
+            {
+                CValue x = V(cur);
+                AddValue(new CValue { Name = n.Outputs[0], Shape = x.Shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, AliasOf = x.Buf >= 0 ? cur : -1 });
+                return;
+            }
+            for (int k = 0; k < axes.Length; k++)
+            {
+                int ax = axes[k];
+                int[] shape = (int[])V(cur).Shape.Clone();
+                shape[ax] *= checked((int)reps[ax]);
+                string name = k == axes.Length - 1 ? n.Outputs[0] : $"{n.Outputs[0]}__tile{k}";
+                cur = Emit(ExecOp.Concat, Enumerable.Repeat(cur, (int)reps[ax]).ToArray(), TypedValue(name, shape, V(cur).DType),
+                    new ConcatP { Axis = ax }, n);
+            }
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitFlatten(OnnxNodeData n)
+        {
+            int xi = Input(0, n);
+            CValue x = V(xi);
+            AddValue(new CValue { Name = n.Outputs[0], Shape = FlattenShape(x.Shape, n.IntAttr("axis", 1)), DType = x.DType, Buf = x.Buf, AliasOf = xi });
+        }
+
+        /// <summary>A zero-copy view of value <paramref name="v"/> with <paramref name="shape"/> (same element
+        /// count); constants get a const value with the new shape.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private int ViewAs(int v, int[] shape, string name)
+        {
+            CValue x = V(v);
+            if (x.Shape.SequenceEqual(shape)) return v;
+            if (x.Buf < 0) return AddValue(new CValue { Name = name, Shape = shape, DType = x.DType, Floats = x.Floats, Ints = x.Ints });
+            return AddValue(new CValue { Name = name, Shape = shape, DType = 1, Buf = x.Buf, AliasOf = v });
+        }
+
+        /// <summary>
+        /// Broadcast operands of output <paramref name="outShape"/> recast with fewer dims: size-1 output dims
+        /// drop out and neighbouring dims merge where every operand is either full or broadcast on both. Null
+        /// when that does not get the rank down to 4.
+        /// </summary>
+        internal static (int[] Out, int[][] Operands)? CollapseBroadcast(int[] outShape, int[][] operands)
+        {
+            int r = outShape.Length;
+            // per operand, per output dim: true = full extent, false = broadcast (size 1)
+            var full = operands.Select(s => Enumerable.Range(0, r).Select(i =>
+            {
+                int k = i - (r - s.Length);
+                return k >= 0 && s[k] != 1;
+            }).ToArray()).ToArray();
+            var dims = new List<int>();
+            var masks = new List<bool[]>();
+            for (int i = 0; i < r; i++)
+            {
+                if (outShape[i] == 1) continue;
+                bool[] m = full.Select(f => f[i]).ToArray();
+                if (dims.Count > 0 && masks[^1].SequenceEqual(m)) dims[^1] *= outShape[i];
+                else { dims.Add(outShape[i]); masks.Add(m); }
+            }
+            if (dims.Count > 4) return null;
+            if (dims.Count == 0) { dims.Add(1); masks.Add(full.Select(_ => true).ToArray()); }
+            int[] o = dims.ToArray();
+            int[][] ops = operands.Select((_, k) => o.Select((d, i) => masks[i][k] ? d : 1).ToArray()).ToArray();
+            return (o, ops);
         }
 
         // ---------- helpers ----------

@@ -10,14 +10,14 @@ How to read it:
 
 | | tests | pass (NCHW) | pass (NHWC) |
 |---|---:|---:|---:|
-| all | 1098 | 153 | 152 |
+| all | 1098 | 339 | 338 |
 | skipped (dtype) | 667 | | |
 
 ## Single-op tests
 
 | op | tests | pass NCHW | pass NHWC | most common reason for the rest |
 |---|---:|---:|---:|---|
-| Abs | 1 | 0 | 0 | unsupported Op 'Abs' not supported (node ''). |
+| Abs | 1 | 1 | 1 |  |
 | Acos | 2 | 0 | 0 | unsupported Op 'Acos' not supported (node ''). |
 | Acosh | 2 | 0 | 0 | unsupported Op 'Acosh' not supported (node ''). |
 | Adagrad | 2 | 0 | 0 | unsupported Op 'Adagrad' not supported (node ''). |
@@ -35,7 +35,7 @@ How to read it:
 | Bernoulli | 1 | 0 | 0 | unsupported Op 'Bernoulli' not supported (node ''). |
 | Binarizer | 1 | 0 | 0 | unsupported Op 'Binarizer' not supported (node ''). |
 | CausalConvWithState | 11 | 0 | 0 | unsupported Op 'CausalConvWithState' not supported (node ''). |
-| Ceil | 2 | 0 | 0 | unsupported Op 'Ceil' not supported (node ''). |
+| Ceil | 2 | 2 | 2 |  |
 | Celu | 1 | 0 | 0 | unsupported Op 'Celu' not supported (node ''). |
 | CenterCropPad | 6 | 0 | 0 | unsupported Op 'CenterCropPad' not supported (node ''). |
 | Clip | 9 | 9 | 9 |  |
@@ -43,21 +43,21 @@ How to read it:
 | Concat | 12 | 12 | 12 |  |
 | Conv | 6 | 6 | 6 |  |
 | ConvTranspose | 11 | 0 | 0 | unsupported ConvTranspose '': only group=1, stride==kernel, no pad. |
-| Cos | 2 | 0 | 0 | unsupported Op 'Cos' not supported (node ''). |
+| Cos | 2 | 2 | 2 |  |
 | Cosh | 2 | 0 | 0 | unsupported Op 'Cosh' not supported (node ''). |
 | DFT | 10 | 0 | 0 | unsupported Op 'DFT' not supported (node ''). |
 | DeformConv | 4 | 0 | 0 | unsupported Op 'DeformConv' not supported (node ''). |
 | DepthToSpace | 2 | 2 | 2 |  |
 | Det | 2 | 0 | 0 | unsupported Op 'Det' not supported (node ''). |
 | Div | 3 | 3 | 3 |  |
-| Dropout | 4 | 0 | 0 | unsupported Op 'Dropout' not supported (node ''). |
+| Dropout | 4 | 4 | 4 |  |
 | Elu | 3 | 0 | 0 | unsupported Op 'Elu' not supported (node ''). |
 | Erf | 1 | 1 | 1 |  |
-| Exp | 2 | 0 | 0 | unsupported Op 'Exp' not supported (node ''). |
-| Expand | 2 | 0 | 0 | unsupported Op 'Expand' not supported (node ''). |
-| Flatten | 9 | 0 | 0 | unsupported Op 'Flatten' not supported (node ''). |
+| Exp | 2 | 2 | 2 |  |
+| Expand | 2 | 2 | 2 |  |
+| Flatten | 9 | 9 | 9 |  |
 | FlexAttention | 9 | 0 | 0 | unsupported Op 'FlexAttention' not supported (node ''). |
-| Floor | 2 | 0 | 0 | unsupported Op 'Floor' not supported (node ''). |
+| Floor | 2 | 2 | 2 |  |
 | GRU | 4 | 0 | 0 | unsupported Op 'GRU' not supported (node ''). |
 | Gather | 4 | 0 | 0 | unsupported Op 'Gather' not supported (node ''). |
 | GatherElements | 3 | 0 | 0 | unsupported Op 'GatherElements' not supported (node ''). |
@@ -78,32 +78,32 @@ How to read it:
 | LayerNormalization | 19 | 0 | 0 | unsupported LayerNorm only over last dim. |
 | LeakyRelu | 3 | 3 | 3 |  |
 | LinearAttention | 13 | 0 | 0 | unsupported Op 'LinearAttention' not supported (node ''). |
-| Log | 2 | 0 | 0 | unsupported Op 'Log' not supported (node ''). |
+| Log | 2 | 2 | 2 |  |
 | LogSoftmax | 7 | 0 | 0 | unsupported Op 'LogSoftmax' not supported (node ''). |
 | LpNormalization | 6 | 0 | 0 | unsupported Op 'LpNormalization' not supported (node ''). |
 | LpPool | 8 | 0 | 0 | unsupported Op 'LpPool' not supported (node ''). |
 | MatMul | 7 | 4 | 4 | unsupported MatMul '': rank < 2. |
-| Max | 4 | 0 | 0 | unsupported Op 'Max' not supported (node ''). |
+| Max | 4 | 4 | 4 |  |
 | MaxPool | 16 | 8 | 8 | unsupported MaxPool '': rank-4 only. |
 | MaxUnpool | 2 | 0 | 0 | unsupported Op 'MaxUnpool' not supported (node ''). |
 | Mean | 3 | 0 | 0 | unsupported Op 'Mean' not supported (node ''). |
 | MeanVarianceNormalization | 1 | 0 | 0 | unsupported Op 'MeanVarianceNormalization' not supported (node ''). |
-| Min | 4 | 0 | 0 | unsupported Op 'Min' not supported (node ''). |
+| Min | 4 | 4 | 4 |  |
 | Mish | 1 | 0 | 0 | unsupported Op 'Mish' not supported (node ''). |
-| Mod | 1 | 0 | 0 | unsupported Op 'Mod' not supported (node ''). |
+| Mod | 1 | 1 | 1 |  |
 | Momentum | 3 | 0 | 0 | unsupported Op 'Momentum' not supported (node ''). |
 | Mul | 3 | 3 | 3 |  |
-| Neg | 2 | 0 | 0 | unsupported Op 'Neg' not supported (node ''). |
+| Neg | 2 | 2 | 2 |  |
 | NegativeLogLikelihoodLoss | 18 | 0 | 0 | unsupported Op 'NegativeLogLikelihoodLoss' not supported (node ''). |
 | OneHot | 2 | 0 | 0 | unsupported Op 'OneHot' not supported (node ''). |
 | OptionalGetElement | 3 | 0 | 0 | unsupported Op 'OptionalGetElement' not supported (node ''). |
 | PRelu | 2 | 0 | 0 | unsupported Op 'PRelu' not supported (node ''). |
 | Pad | 3 | 1 | 1 | unsupported Pad '': axes input. |
-| Pow | 6 | 1 | 1 | unsupported Pow '': only a constant exponent of 2. |
+| Pow | 6 | 6 | 6 |  |
 | RMSNormalization | 19 | 0 | 0 | unsupported Op 'RMSNormalization' not supported (node ''). |
 | RNN | 4 | 0 | 0 | unsupported Op 'RNN' not supported (node ''). |
 | Range | 1 | 0 | 0 | unsupported Op 'Range' not supported (node ''). |
-| Reciprocal | 2 | 0 | 0 | unsupported Op 'Reciprocal' not supported (node ''). |
+| Reciprocal | 2 | 2 | 2 |  |
 | ReduceL1 | 9 | 0 | 0 | unsupported Op 'ReduceL1' not supported (node ''). |
 | ReduceL2 | 9 | 0 | 0 | unsupported Op 'ReduceL2' not supported (node ''). |
 | ReduceLogSum | 5 | 0 | 0 | unsupported Op 'ReduceLogSum' not supported (node ''). |
@@ -120,7 +120,7 @@ How to read it:
 | ReverseSequence | 2 | 0 | 0 | unsupported Op 'ReverseSequence' not supported (node ''). |
 | RoiAlign | 3 | 0 | 0 | unsupported Op 'RoiAlign' not supported (node ''). |
 | RotaryEmbedding | 8 | 0 | 0 | unsupported Op 'RotaryEmbedding' not supported (node ''). |
-| Round | 1 | 0 | 0 | unsupported Op 'Round' not supported (node ''). |
+| Round | 1 | 1 | 1 |  |
 | STFT | 2 | 0 | 0 | unsupported Op 'STFT' not supported (node ''). |
 | Scan | 4 | 0 | 0 | unsupported Op 'Scan' not supported (node ''). |
 | Scatter | 2 | 0 | 0 | unsupported Op 'Scatter' not supported (node ''). |
@@ -131,13 +131,13 @@ How to read it:
 | SequenceMap | 6 | 0 | 0 | unsupported Op 'SequenceMap' not supported (node ''). |
 | Shrink | 2 | 0 | 0 | unsupported Op 'Shrink' not supported (node ''). |
 | Sigmoid | 2 | 2 | 2 |  |
-| Sign | 1 | 0 | 0 | unsupported Op 'Sign' not supported (node ''). |
-| Sin | 2 | 0 | 0 | unsupported Op 'Sin' not supported (node ''). |
+| Sign | 1 | 1 | 1 |  |
+| Sin | 2 | 2 | 2 |  |
 | Sinh | 2 | 0 | 0 | unsupported Op 'Sinh' not supported (node ''). |
 | Slice | 8 | 8 | 8 |  |
 | Softmax | 7 | 5 | 5 | unsupported Softmax '': axis 0 is not the last. |
 | SoftmaxCrossEntropyLoss | 34 | 0 | 0 | unsupported Op 'SoftmaxCrossEntropyLoss' not supported (node ''). |
-| Softplus | 2 | 0 | 0 | unsupported Op 'Softplus' not supported (node ''). |
+| Softplus | 2 | 2 | 2 |  |
 | Softsign | 2 | 0 | 0 | unsupported Op 'Softsign' not supported (node ''). |
 | SpaceToDepth | 2 | 0 | 0 | unsupported Op 'SpaceToDepth' not supported (node ''). |
 | Split | 16 | 16 | 16 |  |
@@ -145,13 +145,13 @@ How to read it:
 | Sqrt | 2 | 2 | 2 |  |
 | Squeeze | 2 | 2 | 2 |  |
 | Sub | 3 | 3 | 3 |  |
-| Sum | 3 | 0 | 0 | unsupported Op 'Sum' not supported (node ''). |
+| Sum | 3 | 3 | 3 |  |
 | Swish | 1 | 0 | 0 | unsupported Op 'Swish' not supported (node ''). |
 | Tan | 2 | 0 | 0 | unsupported Op 'Tan' not supported (node ''). |
 | Tanh | 2 | 2 | 2 |  |
 | TensorScatter | 3 | 0 | 0 | unsupported Op 'TensorScatter' not supported (node ''). |
 | ThresholdedRelu | 3 | 0 | 0 | unsupported Op 'ThresholdedRelu' not supported (node ''). |
-| Tile | 2 | 0 | 0 | unsupported Op 'Tile' not supported (node ''). |
+| Tile | 2 | 2 | 2 |  |
 | Transpose | 7 | 7 | 7 |  |
 | TreeEnsemble | 1 | 0 | 0 | unsupported Op 'TreeEnsemble' not supported (node ''). |
 | Unsqueeze | 7 | 7 | 7 |  |
@@ -159,4 +159,4 @@ How to read it:
 
 ## Function-expanded and multi-node tests
 
-333 tests; 4 pass on NCHW, 4 on NHWC.
+333 tests; 135 pass on NCHW, 135 on NHWC.

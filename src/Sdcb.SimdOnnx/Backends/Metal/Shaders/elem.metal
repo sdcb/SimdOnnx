@@ -21,6 +21,39 @@ kernel void unary(device const half* x [[buffer(0)]],
     o[gid] = half(r);
 }
 
+// ---- binary op codes (EwOp): 0 add 1 sub 2 mul 3 div 4 min 5 max 6 pow 7 mod (divisor's sign) 8 fmod
+// 9 eq 10 lt 11 gt 12 le 13 ge 14 and 15 or 16 xor 17 ne; comparisons and logic give 1 / 0 ----
+static inline float ewop(uint op, float a, float b)
+{
+    if (op == 0u) return a + b;
+    if (op == 1u) return a - b;
+    if (op == 2u) return a * b;
+    if (op == 3u) return a / b;
+    if (op == 4u) return min(a, b);
+    if (op == 5u) return max(a, b);
+    if (op == 6u) return b == 2.0f ? a * a : pow(a, b);
+    if (op == 7u) return b == 0.0f ? 0.0f : a - floor(a / b) * b;
+    if (op == 8u) return b == 0.0f ? 0.0f : a - trunc(a / b) * b;
+    if (op == 9u) return a == b ? 1.0f : 0.0f;
+    if (op == 10u) return a < b ? 1.0f : 0.0f;
+    if (op == 11u) return a > b ? 1.0f : 0.0f;
+    if (op == 12u) return a <= b ? 1.0f : 0.0f;
+    if (op == 13u) return a >= b ? 1.0f : 0.0f;
+    if (op == 14u) return a != 0.0f && b != 0.0f ? 1.0f : 0.0f;
+    if (op == 15u) return a != 0.0f || b != 0.0f ? 1.0f : 0.0f;
+    if (op == 16u) return (a != 0.0f) != (b != 0.0f) ? 1.0f : 0.0f;
+    return a != b ? 1.0f : 0.0f;
+}
+
+static inline float4 ewop4(uint op, float4 a, float4 b)
+{
+    if (op == 0u) return a + b;
+    if (op == 1u) return a - b;
+    if (op == 2u) return a * b;
+    if (op == 3u) return a / b;
+    return float4(ewop(op, a.x, b.x), ewop(op, a.y, b.y), ewop(op, a.z, b.z), ewop(op, a.w, b.w));
+}
+
 // ---- ew2: elementwise binary + act, rank<=4 broadcast ----
 struct PcEw2 {
     uint n, s0, s1, s2;
@@ -40,7 +73,7 @@ kernel void ew2(device const half* a [[buffer(0)]],
     uint d2 = r1 / p.s2, d3 = r1 % p.s2;
     float va = float(a[d0 * p.as0 + d1 * p.as1 + d2 * p.as2 + d3 * p.as3]);
     float vb = float(b[d0 * p.bs0 + d1 * p.bs1 + d2 * p.bs2 + d3 * p.bs3]);
-    float v = p.op == 0u ? va + vb : p.op == 1u ? va - vb : p.op == 2u ? va * vb : va / vb;
+    float v = ewop(p.op, va, vb);
     if (p.act == 1u) v = max(v, 0.0f);
     else if (p.act == 2u) v = 1.0f / (1.0f + exp(-v));
     o[gid] = half(v);
@@ -55,11 +88,7 @@ kernel void ew2v(device const half4* a [[buffer(0)]],
                  uint gid [[thread_position_in_grid]])
 {
     if (gid >= p.nv4) return;
-    float4 va = float4(a[gid]), vb = float4(b[gid]), v;
-    if (p.op == 0u) v = va + vb;
-    else if (p.op == 1u) v = va - vb;
-    else if (p.op == 2u) v = va * vb;
-    else v = va / vb;
+    float4 va = float4(a[gid]), vb = float4(b[gid]), v = ewop4(p.op, va, vb);
     if (p.act == 1u) v = max(v, float4(0.0f));
     else if (p.act == 2u) v = 1.0f / (1.0f + exp(-v));
     o[gid] = half4(v);
@@ -77,10 +106,7 @@ kernel void ew2c4(device const half4* d [[buffer(0)]],
     if (gid >= p.nv4) return;
     float4 va = float4(d[gid]), vb = float4(v[(gid / p.hwc4) * p.vs4 + gid % p.c4]), r;
     if (p.swap != 0u) { float4 t = va; va = vb; vb = t; }
-    if (p.op == 0u) r = va + vb;
-    else if (p.op == 1u) r = va - vb;
-    else if (p.op == 2u) r = va * vb;
-    else r = va / vb;
+    r = ewop4(p.op, va, vb);
     if (p.act == 1u) r = max(r, float4(0.0f));
     else if (p.act == 2u) r = 1.0f / (1.0f + exp(-r));
     o[gid] = half4(r);
@@ -129,8 +155,53 @@ kernel void unary2(device const half* x [[buffer(0)]],
     if (p.mode == 0u) r = v >= 0.0f ? v : v * p.a;
     else if (p.mode == 1u) r = p.b * precise::tanh(clamp(v * p.a, -15.0f, 15.0f));
     else if (p.mode == 2u) r = min(max(v, p.a), p.b);
-    else r = v * p.a + p.b;
+    else if (p.mode == 3u) r = v * p.a + p.b;
+    else
+    {
+        // 4 + UnaryKind (ExecOp.Unary): exp log floor ceil neg abs reciprocal round sign sqrt pow trunc not bool sin cos softplus
+        uint k = p.mode - 4u;
+        if (k == 0u) r = exp(v);
+        else if (k == 1u) r = log(v);
+        else if (k == 2u) r = floor(v);
+        else if (k == 3u) r = ceil(v);
+        else if (k == 4u) r = -v;
+        else if (k == 5u) r = abs(v);
+        else if (k == 6u) r = 1.0f / v;
+        else if (k == 7u) r = rint(v);
+        else if (k == 8u) r = sign(v);
+        else if (k == 9u) r = sqrt(v);
+        else if (k == 10u) r = p.a == 2.0f ? v * v : pow(v, p.a);
+        else if (k == 11u) r = trunc(v);
+        else if (k == 12u) r = v == 0.0f ? 1.0f : 0.0f;
+        else if (k == 13u) r = v != 0.0f ? 1.0f : 0.0f;
+        else if (k == 14u) r = sin(v);
+        else if (k == 15u) r = cos(v);
+        else r = v > 20.0f ? v : log(1.0f + exp(v));
+    }
     o[gid] = half(r);
+}
+
+// ---- where3: o = c != 0 ? x : y, rank<=4 broadcast ----
+struct PcWhere3 {
+    uint n, s0, s1, s2;
+    uint cs0, cs1, cs2, cs3;
+    uint xs0, xs1, xs2, xs3;
+    uint ys0, ys1, ys2, ys3;
+};
+kernel void where3(device const half* c [[buffer(0)]],
+                   device const half* x [[buffer(1)]],
+                   device const half* y [[buffer(2)]],
+                   device half* o [[buffer(3)]],
+                   constant PcWhere3& p [[buffer(4)]],
+                   uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.n) return;
+    uint d0 = gid / p.s0, r0 = gid % p.s0;
+    uint d1 = r0 / p.s1, r1 = r0 % p.s1;
+    uint d2 = r1 / p.s2, d3 = r1 % p.s2;
+    float vc = float(c[d0 * p.cs0 + d1 * p.cs1 + d2 * p.cs2 + d3 * p.cs3]);
+    o[gid] = vc != 0.0f ? x[d0 * p.xs0 + d1 * p.xs1 + d2 * p.xs2 + d3 * p.xs3]
+                        : y[d0 * p.ys0 + d1 * p.ys1 + d2 * p.ys2 + d3 * p.ys3];
 }
 
 // ---- d2s: NHWC DepthToSpace (CRD: ch = c b^2 + (y % b) b + x % b; DCR: ((y % b) b + x % b) oc + c) ----

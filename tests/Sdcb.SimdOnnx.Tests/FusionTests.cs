@@ -181,6 +181,8 @@ public class FusionTests
     }
 #endif
 
+    internal static string? PaddleModelDirForTests() => PaddleModelDir();
+
     /// <summary>SimdPaddleOCR's checkout (sibling repo locally, ./SimdPaddleOCR in CI) or SIMDONNX_PADDLE_MODELS.</summary>
     private static string? PaddleModelDir()
     {

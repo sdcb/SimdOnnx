@@ -41,6 +41,15 @@ jobs:
         working-directory: Sdcb.SimdOnnx
         shell: pwsh
         run: ./tools/fetch-onnx-tests.ps1
+      # raw PaddlePaddle exports for RawModelTests (pinned revisions, checked by SHA-256 in the script)
+      - uses: actions/cache@v4
+        with:
+          path: Sdcb.SimdOnnx/artifacts/cache/paddle-raw
+          key: paddle-raw-${{ hashFiles('Sdcb.SimdOnnx/tools/fetch-paddle-models.ps1') }}
+      - name: Fetch raw Paddle models
+        working-directory: Sdcb.SimdOnnx
+        shell: pwsh
+        run: ./tools/fetch-paddle-models.ps1
       - name: Test (net10.0)
         working-directory: Sdcb.SimdOnnx
         run: dotnet test tests/Sdcb.SimdOnnx.Tests -c Release -f net10.0 --nologo --logger "console;verbosity=normal"
@@ -77,6 +86,15 @@ jobs:
         working-directory: Sdcb.SimdOnnx
         shell: pwsh
         run: ./tools/fetch-onnx-tests.ps1
+      # raw PaddlePaddle exports for RawModelTests (pinned revisions, checked by SHA-256 in the script)
+      - uses: actions/cache@v4
+        with:
+          path: Sdcb.SimdOnnx/artifacts/cache/paddle-raw
+          key: paddle-raw-${{ hashFiles('Sdcb.SimdOnnx/tools/fetch-paddle-models.ps1') }}
+      - name: Fetch raw Paddle models
+        working-directory: Sdcb.SimdOnnx
+        shell: pwsh
+        run: ./tools/fetch-paddle-models.ps1
       - name: Test (${{ matrix.isa }})
         working-directory: Sdcb.SimdOnnx
         shell: pwsh

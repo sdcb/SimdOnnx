@@ -34,6 +34,7 @@ internal sealed class LayoutPlanner
     private readonly Dictionary<int, int[]> _perm = [];          // dissolved transpose → logical perm
     private readonly Dictionary<(int v, string l), int> _relayout = [];
     private bool _drop;                                          // the node being planned dissolved
+    private bool _physicalOut;                                   // graph outputs stay in plan layout
     private int _dissolved;
 
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -50,7 +51,7 @@ internal sealed class LayoutPlanner
         // (one pass, no Insert / RemoveAt shifting the list)
         ExecNode[] input = nodes.ToArray();
         nodes.Clear();
-        var lp = new LayoutPlanner(nodes, values, bufSize);
+        var lp = new LayoutPlanner(nodes, values, bufSize) { _physicalOut = physicalOut };
         foreach (int inputValue in inputValues)
         {
             CValue inV = values[inputValue];
@@ -137,8 +138,23 @@ internal sealed class LayoutPlanner
     }
 
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    public int Need(int v, int[] target) =>
-        Layout.Equivalent(_values[v].Shape, L(v), target) ? v : Relayout(v, target);
+    public int Need(int v, int[] target)
+    {
+        int[] l = L(v);
+        if (l.AsSpan().SequenceEqual(target)) return v;
+        if (!Layout.Equivalent(_values[v].Shape, l, target)) return Relayout(v, target);
+        if (!_values[v].IsActivation) return v;
+        // same storage order (they differ only in where size-1 dims sit): a zero-copy view labelled with
+        // the target layout, so kernels that address operands by the consumer's layout (Concat axis,
+        // elementwise strides) see matching physical shapes
+        var key = (v, "view" + Layout.Str(target));
+        if (_relayout.TryGetValue(key, out int done)) return done;
+        CValue src = _values[v];
+        int id = _values.Count;
+        _values.Add(new CValue { Name = src.Name + "@view", Shape = src.Shape, DType = 1, Buf = src.Buf, AliasOf = v, Layout = target });
+        _relayout[key] = id;
+        return id;
+    }
 
     public void Need(ExecNode n, int k, int[] target) => n.In[k] = Need(n.In[k], target);
 
@@ -209,6 +225,12 @@ internal sealed class LayoutPlanner
             case ExecOp.Ext:
                 n.Ext!.PlanLayout(this, n);
                 break;
+            case ExecOp.Sink:
+                // extra graph outputs: logical layout unless the I/O is physical
+                for (int k = 0; k < n.In.Length; k++)
+                    if (_physicalOut) L(n.In[k]);
+                    else Need(n, k, Layout.Identity(_values[n.In[k]].Shape.Length));
+                break;
             case ExecOp.LayerNorm or ExecOp.Gemm or ExecOp.Softmax or ExecOp.ReduceMean:
             {
                 int x = n.In[0];
@@ -225,7 +247,7 @@ internal sealed class LayoutPlanner
                 SetOut(n, Layout.Identity(_values[n.Out[0]].Shape.Length));
                 break;
             }
-            case ExecOp.Elementwise:
+            case ExecOp.Elementwise or ExecOp.Where:
             {
                 int[] os = _values[n.Out[0]].Shape;
                 int rank = os.Length;
@@ -248,7 +270,7 @@ internal sealed class LayoutPlanner
                 break;
             }
             case ExecOp.Relu or ExecOp.Sigmoid or ExecOp.Erf or ExecOp.Gelu or ExecOp.Copy or ExecOp.HardSigmoid or ExecOp.Sqrt
-                or ExecOp.HardSwish or ExecOp.Swish or ExecOp.LeakyRelu or ExecOp.Tanh or ExecOp.Clip:
+                or ExecOp.HardSwish or ExecOp.Swish or ExecOp.LeakyRelu or ExecOp.Tanh or ExecOp.Clip or ExecOp.Unary:
                 SetOut(n, L(n.In[0]));
                 break;
             case ExecOp.Slice:

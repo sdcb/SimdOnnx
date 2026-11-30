@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// Where: o = c != 0 ? x : y, general rank<=4 broadcast (operand index = sum(dk * stride_k)).
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer C { ET c[]; };
+layout(set = 0, binding = 1) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 2) readonly buffer Y { ET y[]; };
+layout(set = 0, binding = 3) writeonly buffer O { ET o[]; };
+
+layout(push_constant) uniform PC {
+    uint n, s0, s1, s2;                 // out strides (s3 = 1 implied)
+    uint cs0, cs1, cs2, cs3;
+    uint xs0, xs1, xs2, xs3;
+    uint ys0, ys1, ys2, ys3;
+} p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.n) return;
+    uint d0 = i / p.s0, r0 = i % p.s0;
+    uint d1 = r0 / p.s1, r1 = r0 % p.s1;
+    uint d2 = r1 / p.s2, d3 = r1 % p.s2;
+    float vc = float(c[d0 * p.cs0 + d1 * p.cs1 + d2 * p.cs2 + d3 * p.cs3]);
+    o[i] = vc != 0.0 ? x[d0 * p.xs0 + d1 * p.xs1 + d2 * p.xs2 + d3 * p.xs3]
+                     : y[d0 * p.ys0 + d1 * p.ys1 + d2 * p.ys2 + d3 * p.ys3];
+}

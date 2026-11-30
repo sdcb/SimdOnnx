@@ -46,7 +46,7 @@ internal static unsafe partial class Ops
         bool symmetricPad = pt == pb && pl == pr;
         if (Avx2.IsSupported && Fma.IsSupported)
         {
-            if (group > 1 && group == ic)
+            if (group > 1 && group == ic && sh == 1 && sw == 1)
             {
                 Avx2Kernels.Depthwise(src, ic, ih, iw, w, bias, dst, oh, ow,
                     kh, kw, pt, pl, p.PadMode, p.PadValue, p.Act);
@@ -84,7 +84,8 @@ internal static unsafe partial class Ops
         // Vector<float> tier
         if (group > 1)
         {
-            if (group != ic)   // grouped (non-depthwise) conv: scalar reference handles groups correctly
+            // grouped (non-depthwise) or strided depthwise conv: the scalar reference handles both
+            if (group != ic || sh != 1 || sw != 1)
             {
                 ConvScalar(src, ic, ih, iw, w, bias, dst, oc, oh, ow, kh, kw, sh, sw,
                     pt, pl, group, p.PadMode, p.PadValue, p.Act);
@@ -170,11 +171,16 @@ internal static unsafe partial class Ops
         return i;
     }
 
+    /// <summary>Any fused activation on one value (scalar tails of the SIMD kernels).</summary>
+    internal static float ActScalar(float v, ActivationKind act) => ApplyAct(v, act);
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float ApplyAct(float v, ActivationKind act) =>
         act == ActivationKind.Relu ? MathF.Max(v, 0f) :
         act == ActivationKind.Sigmoid ? 1f / (1f + MathF.Exp(-v)) :
-        act == ActivationKind.Gelu ? 0.5f * v * (1f + SimdMath.ErfScalar(v * 0.70710678f)) : v;
+        act == ActivationKind.Gelu ? 0.5f * v * (1f + SimdMath.ErfScalar(v * 0.70710678f)) :
+        act == ActivationKind.Swish ? v / (1f + MathF.Exp(-v)) :
+        act == ActivationKind.HardSwish ? v * Math.Clamp(v * (1f / 6f) + 0.5f, 0f, 1f) : v;
 
     // ---- vector-over-output-W conv: one output row vector per (oc,y) ----
     private static void ConvVecW(ReadOnlySpan<float> src, int ic, int ih, int iw,
@@ -389,6 +395,12 @@ internal static unsafe partial class Ops
         ReadOnlySpan<float> b, int[] bShape, Span<float> dst, int[] outShape, EwOp op,
         ActivationKind act = ActivationKind.None)
     {
+        if (op > EwOp.Div)
+        {
+            // min / max / pow / mod, comparisons and logic: the generic strided kernel
+            GenericOps.Binary(a, aShape, b, bShape, dst, outShape, op, act);
+            return;
+        }
         int n = 1;
         foreach (int d in outShape) n *= d;
         int oi = (int)op;
@@ -597,9 +609,11 @@ internal static unsafe partial class Ops
             GemmKN(a, m, k, b, n, bias, dst);
         switch (p.Act)
         {
+            case ActivationKind.None: break;
             case ActivationKind.Relu: Relu(dst, dst); break;
             case ActivationKind.Gelu: SimdMath.Gelu(dst, dst); break;
             case ActivationKind.Sigmoid: SimdMath.Sigmoid(dst, dst); break;
+            default: ApplyActVec(dst, p.Act); break;
         }
     }
 

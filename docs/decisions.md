@@ -288,3 +288,38 @@ that break a consumer show before it bumps.
 Revisit when a third party wants to run its own models on the engine: narrow the surface to
 `OnnxModel` / `CompiledModel` / `InferenceSession` plus the operator set, ship 1.0, and have consumers
 use a version range instead of an exact pin.
+
+## 2026-11-30 — Raw exporter graphs: constant folding, runtime integers as float32, several outputs
+
+SimdPaddleOCR 3.0 ships PaddlePaddle's official ONNX exports as they are (sdcb/SimdPaddleOCR#51): no onnxsim,
+no pinned input shapes. What the engine does so they run (sdcb/SimdOnnx#10):
+
+- **Constant folding at compile time** (`ConstFold`): any node whose inputs are all constants is evaluated
+  instead of emitted — int64 shape math (Shape → Gather → Mul → Concat → Reshape, Range, ConstantOfShape,
+  Expand, Where, Equal / Less, Tile, n-d broadcast) and float math over weights alike. Plans are compiled per
+  concrete input shape, so every shape chain of a raw export folds away. Zero-copy views of constants keep the
+  same array (packed-weight caches and GPU const pools match by reference); other float results are interned
+  per model. The raw PP-LCNet text-line / page orientation exports compile to the same 37-node plans as the
+  onnxsim'd ones.
+- **Runtime integers and booleans are float32.** There is no int64 / bool activation type: comparisons and
+  logic (`EwOp.Equal` … `Xor`) give 1 / 0, `Where` selects on != 0, a float → integer `Cast` truncates
+  (`UnaryKind.Trunc`), integer `Div` truncates after the divide, casts between integer types (and to float)
+  are views. float32 is exact for integers up to 2^24, which covers every index, count and position of the
+  models in scope. `CValue.DType` keeps the ONNX type along the way. fp16 storage is exact only up to 2048, so
+  a plan with a runtime integer activation (`ExecPlan.RuntimeIntegers`, bool excluded) gets **fp32 storage on
+  Vulkan**; **Metal is fp16-only and refuses such a plan** (consumers fall back to the CPU) until it gets an
+  fp32 storage variant. Revisit when a model needs exact integers above 2^24, or Metal grows fp32 storage.
+- **Precision-sensitive values** other than integers (GridSample grids: fp16 quantizes a coordinate to
+  ~0.12 px) set `CValue.Exact` where they are emitted; `ExecPlan.ExactStorage` (any exact or integer
+  activation) makes Vulkan compile the whole graph with fp32 storage — one flag per graph, not per buffer,
+  because every Vulkan shader reads one storage type. Metal still runs exact-but-not-integer plans in fp16.
+- **Several graph outputs.** Every output is a plan output (`ExecPlan.OutputValues`, `GetOutput(i)` on the
+  CPU, Vulkan and Metal sessions). With more than one, their buffers sit back to back in a region of their own
+  at the end of the arena, so GPU sessions copy one region; constant outputs and outputs sharing a buffer get
+  a copy. A compile-time sink node keeps extra outputs alive through the fusion passes. Single-output plans
+  are laid out exactly as before.
+- **Rank above 4.** Elementwise ops (and Where / Expand) whose output rank exceeds 4 run on views with merged
+  dims when the broadcast pattern allows, so the rank-4 GPU kernels take them (paddle2onnx wraps affine
+  blocks in a rank-5 Unsqueeze / Add / Squeeze).
+- The layout pass gives a consumer a zero-copy view in exactly the layout it asked for when the producer's
+  layout only differs in where size-1 dims sit (Concat addressed its operands by the wrong physical shape).

@@ -513,7 +513,7 @@ internal sealed class VkGraphModel : IDisposable
                 // x op scalar const (and s + x, s - x, s · x): one affine pass a·x + b over the full operand
                 int ak = -1;
                 float sa = 0f, sb = 0f;
-                for (int k = 0; k < 2 && ak < 0 && p.Act == ActivationKind.None; k++)
+                for (int k = 0; k < 2 && ak < 0 && p.Act == ActivationKind.None && p.Op <= EwOp.Div; k++)
                 {
                     if (V[n.In[1 - k]].Floats is not [var c] || V[n.In[k]].Buf < 0 || V[n.In[k]].ElementCount != nOut()
                         || !PhysBroadcastStrides(V[n.In[k]], o).SequenceEqual(ostr)) continue;
@@ -988,6 +988,26 @@ internal sealed class VkGraphModel : IDisposable
                 output.Add(ND(D <= 32 && DV <= 32 ? "attn" : "attn_d64",
                     [Bind(n.In[0]), Bind(n.In[1]), Bind(n.In[2]), Bind(n.Out[0])],
                     PcOfF([.. pc], p.Scale), (T + 63) / 64, N * H, name: "attn"));
+                break;
+            }
+
+            case ExecOp.Unary:
+            {
+                var up = (UnaryP)n.P!;
+                (uint ux, uint uy) = G2((uint)nOut());
+                output.Add(ND("unary2", [Bind(n.In[0]), Bind(n.Out[0])], PcOfF([(uint)nOut(), 4u + (uint)up.Kind], up.Arg, 0f), ux, uy));
+                break;
+            }
+
+            case ExecOp.Where:
+            {
+                CValue o = V[n.Out[0]];
+                int[] ostr = Strides(Pad4(shapeOut()));
+                int[] cs = PhysBroadcastStrides(V[n.In[0]], o), xs = PhysBroadcastStrides(V[n.In[1]], o), ys = PhysBroadcastStrides(V[n.In[2]], o);
+                (uint ux, uint uy) = G2((uint)nOut());
+                output.Add(ND("where3", [Bind(n.In[0]), Bind(n.In[1]), Bind(n.In[2]), Bind(n.Out[0])],
+                    PcOf(U(nOut(), ostr[0], ostr[1], ostr[2], cs[0], cs[1], cs[2], cs[3], xs[0], xs[1], xs[2], xs[3],
+                        ys[0], ys[1], ys[2], ys[3])), ux, uy));
                 break;
             }
 

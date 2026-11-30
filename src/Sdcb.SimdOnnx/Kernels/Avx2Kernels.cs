@@ -234,9 +234,7 @@ internal static unsafe partial class Avx2Kernels
                 float acc = bp is null ? 0f : bp[o0 + j];
                 for (int c = 0; c < ic; c++)
                     acc += sp[c * hw + i] * wp[(o0 + j) * ic + c];
-                float r = act == ActivationKind.Relu ? MathF.Max(acc, 0f)
-                    : act == ActivationKind.Sigmoid ? 1f / (1f + MathF.Exp(-acc)) : acc;
-                dp[(o0 + j) * hw + i] = r;
+                dp[(o0 + j) * hw + i] = Ops.ActScalar(acc, act);
             }
     }
 
@@ -661,7 +659,7 @@ internal static unsafe partial class Avx2Kernels
                 for (; i < i1; i++)
                 {
                     float v = EwScalar(ap[i], bp[i], op);
-                    dp[i] = act == ActivationKind.Relu ? MathF.Max(v, 0f) : v;
+                    dp[i] = Nhwc.ActS(v, act);
                 }
             });
         }
@@ -691,7 +689,7 @@ internal static unsafe partial class Avx2Kernels
                 for (; i < i1; i++)
                 {
                     float v = rev ? EwScalar(s, ap[i], op) : EwScalar(ap[i], s, op);
-                    dp[i] = act == ActivationKind.Relu ? MathF.Max(v, 0f) : v;
+                    dp[i] = Nhwc.ActS(v, act);
                 }
             });
         }
@@ -728,7 +726,7 @@ internal static unsafe partial class Avx2Kernels
                 for (; i < inner; i++)
                 {
                     float v = EwScalar(ar[i], s, op);
-                    dr[i] = act == ActivationKind.Relu ? MathF.Max(v, 0f) : v;
+                    dr[i] = Nhwc.ActS(v, act);
                 }
             });
         }

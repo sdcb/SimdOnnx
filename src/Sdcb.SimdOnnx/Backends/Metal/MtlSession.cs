@@ -25,6 +25,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     private readonly ulong _inOff, _outOff;
     private readonly int _inFloats, _outFloats;
     private readonly long[] _inSub;       // each input's element offset into the staged region
+    private readonly long[] _outSub;      // each output's element offset into the output region
     internal int Es => _graph.Es;         // bytes per stored element (2 = fp16)
 
     internal MtlInferenceSession(MtlDevice dev, ExecPlan plan, MtlGraphModel graph, MtlArena? pool = null)
@@ -45,9 +46,11 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         // every graph input is staged as one region (inputs are planned back to back)
         (long inFirst, long inCount, _inSub) = plan.InputRegion();
         _inFloats = checked((int)inCount);
-        _outFloats = checked((int)plan.Values[plan.OutputValue].ElementCount);
+        // every graph output is read back as one region (several outputs are planned back to back)
+        (long outFirst, long outCount, _outSub) = plan.OutputRegion();
+        _outFloats = checked((int)outCount);
         _inOff = (ulong)inFirst * (ulong)Es;
-        _outOff = (ulong)plan.BufOffset[plan.Values[plan.OutputValue].Buf] * (ulong)Es;
+        _outOff = (ulong)outFirst * (ulong)Es;
         if (pool is null)
         {
             _ownIn = new float[_inFloats];
@@ -79,7 +82,16 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     /// <summary>Logical shape of graph input <paramref name="index"/>.</summary>
     public int[] GetInputShape(int index) => _plan.Values[_plan.Inputs[index]].Shape;
     /// <summary>The output tensor after <see cref="Run"/>.</summary>
-    public ReadOnlySpan<float> Output => _outHost.AsSpan(0, _outFloats);
+    public ReadOnlySpan<float> Output => GetOutput(0);
+    /// <summary>Number of graph outputs.</summary>
+    public int OutputCount => _outSub.Length;
+    /// <summary>Graph output <paramref name="index"/> (graph order) after <see cref="Run"/>.</summary>
+    public ReadOnlySpan<float> GetOutput(int index) =>
+        _outHost.AsSpan(checked((int)_outSub[index]), checked((int)_plan.Values[_plan.Outputs[index]].ElementCount));
+    /// <summary>Logical shape of graph output <paramref name="index"/>.</summary>
+    public int[] GetOutputShape(int index) => _plan.Values[_plan.Outputs[index]].Shape;
+    /// <summary>Name of graph output <paramref name="index"/>.</summary>
+    public string GetOutputName(int index) => _plan.OutputName(index);
 
     internal ulong InputOffset => _inOff;
     internal ulong OutputOffset => _outOff;

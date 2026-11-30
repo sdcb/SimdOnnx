@@ -2,7 +2,7 @@
 # Regenerate: SIMDONNX_WRITE_MANIFEST=1 dotnet test tests/Sdcb.SimdOnnx.Tests -f net10.0 --filter FullyQualifiedName~NodeTests
 # Edits are reviewed like goldens: a change here is a change in what the engine supports.
 # name	op	nchw	nchw-detail	nhwc	nhwc-detail
-test_abs	Abs	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_abs	Abs	pass		pass	
 test_acos	Acos	unsupported	Op 'Acos' not supported (node '').	unsupported	Op 'Acos' not supported (node '').
 test_acos_example	Acos	unsupported	Op 'Acos' not supported (node '').	unsupported	Op 'Acos' not supported (node '').
 test_acosh	Acosh	unsupported	Op 'Acosh' not supported (node '').	unsupported	Op 'Acosh' not supported (node '').
@@ -85,132 +85,132 @@ test_atanh	Atanh	unsupported	Op 'Atanh' not supported (node '').	unsupported	Op 
 test_atanh_example	Atanh	unsupported	Op 'Atanh' not supported (node '').	unsupported	Op 'Atanh' not supported (node '').
 test_attention_3d	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_3d_attn_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_attn_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_attn_mask_expanded	(graph)	pass		pass	
 test_attention_3d_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_causal_expanded	(graph)	pass		pass	
 test_attention_3d_diff_heads_sizes	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_3d_diff_heads_sizes_attn_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_diff_heads_sizes_attn_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_diff_heads_sizes_attn_mask_expanded	(graph)	pass		pass	
 test_attention_3d_diff_heads_sizes_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_diff_heads_sizes_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_3d_diff_heads_sizes_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_diff_heads_sizes_causal_expanded	(graph)	pass		pass	
+test_attention_3d_diff_heads_sizes_expanded	(graph)	pass		pass	
 test_attention_3d_diff_heads_sizes_scaled	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_diff_heads_sizes_scaled_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_diff_heads_sizes_scaled_expanded	(graph)	pass		pass	
 test_attention_3d_diff_heads_sizes_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_diff_heads_sizes_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_diff_heads_sizes_softcap_expanded	(graph)	pass		pass	
 test_attention_3d_diff_heads_with_past_and_present	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_diff_heads_with_past_and_present_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_3d_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_diff_heads_with_past_and_present_expanded	(graph)	pass		pass	
+test_attention_3d_expanded	(graph)	pass		pass	
 test_attention_3d_gqa	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_3d_gqa_attn_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_gqa_attn_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_gqa_attn_mask_expanded	(graph)	pass		pass	
 test_attention_3d_gqa_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_gqa_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_3d_gqa_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_gqa_causal_expanded	(graph)	pass		pass	
+test_attention_3d_gqa_expanded	(graph)	pass		pass	
 test_attention_3d_gqa_scaled	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_gqa_scaled_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_gqa_scaled_expanded	(graph)	pass		pass	
 test_attention_3d_gqa_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_gqa_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_gqa_softcap_expanded	(graph)	pass		pass	
 test_attention_3d_gqa_with_past_and_present	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_gqa_with_past_and_present_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_gqa_with_past_and_present_expanded	(graph)	pass		pass	
 test_attention_3d_scaled	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_scaled_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_scaled_expanded	(graph)	pass		pass	
 test_attention_3d_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_softcap_expanded	(graph)	pass		pass	
 test_attention_3d_transpose_verification	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_transpose_verification_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_transpose_verification_expanded	(graph)	pass		pass	
 test_attention_3d_with_past_and_present	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_with_past_and_present_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_with_past_and_present_expanded	(graph)	pass		pass	
 test_attention_3d_with_past_and_present_qk_matmul	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_3d_with_past_and_present_qk_matmul_bias	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_with_past_and_present_qk_matmul_bias_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_3d_with_past_and_present_qk_matmul_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_with_past_and_present_qk_matmul_bias_expanded	(graph)	pass		pass	
+test_attention_3d_with_past_and_present_qk_matmul_expanded	(graph)	pass		pass	
 test_attention_3d_with_past_and_present_qk_matmul_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_with_past_and_present_qk_matmul_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_with_past_and_present_qk_matmul_softcap_expanded	(graph)	pass		pass	
 test_attention_3d_with_past_and_present_qk_matmul_softmax	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_3d_with_past_and_present_qk_matmul_softmax_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_3d_with_past_and_present_qk_matmul_softmax_expanded	(graph)	pass		pass	
 test_attention_4d	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_attn_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_attn_mask_3d	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_attn_mask_3d_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_attn_mask_3d_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_attn_mask_3d_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_attn_mask_3d_causal_expanded	(graph)	pass		pass	
+test_attention_4d_attn_mask_3d_expanded	(graph)	pass		pass	
 test_attention_4d_attn_mask_4d	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_attn_mask_4d_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_attn_mask_4d_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_attn_mask_4d_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_attn_mask_4d_causal_expanded	(graph)	pass		pass	
+test_attention_4d_attn_mask_4d_expanded	(graph)	pass		pass	
 test_attention_4d_attn_mask_bool	Attention	skip	input dtype 9	skip	input dtype 9
 test_attention_4d_attn_mask_bool_4d	Attention	skip	input dtype 9	skip	input dtype 9
 test_attention_4d_attn_mask_bool_4d_expanded	(graph)	skip	input dtype 9	skip	input dtype 9
 test_attention_4d_attn_mask_bool_expanded	(graph)	skip	input dtype 9	skip	input dtype 9
-test_attention_4d_attn_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_attn_mask_expanded	(graph)	pass		pass	
 test_attention_4d_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_causal_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_mask4d_padded_kv	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_mask4d_padded_kv_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_mask4d_padded_kv_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_attention_4d_diff_heads_sizes	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_diff_heads_sizes_attn_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_sizes_attn_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_sizes_attn_mask_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_sizes_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_sizes_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_diff_heads_sizes_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_sizes_causal_expanded	(graph)	pass		pass	
+test_attention_4d_diff_heads_sizes_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_sizes_scaled	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_sizes_scaled_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_sizes_scaled_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_sizes_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_sizes_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_sizes_softcap_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_with_past_and_present	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_with_past_and_present_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_with_past_and_present_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_with_past_and_present_mask3d	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_with_past_and_present_mask3d_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_with_past_and_present_mask3d_expanded	(graph)	pass		pass	
 test_attention_4d_diff_heads_with_past_and_present_mask4d	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_diff_heads_with_past_and_present_mask4d_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_diff_heads_with_past_and_present_mask4d_expanded	(graph)	pass		pass	
+test_attention_4d_expanded	(graph)	pass		pass	
 test_attention_4d_fp16	Attention	skip	output dtype 10	skip	output dtype 10
 test_attention_4d_fp16_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_attention_4d_gqa	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_gqa_attn_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_gqa_attn_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_gqa_attn_mask_expanded	(graph)	pass		pass	
 test_attention_4d_gqa_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_gqa_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_gqa_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_gqa_causal_expanded	(graph)	pass		pass	
+test_attention_4d_gqa_expanded	(graph)	pass		pass	
 test_attention_4d_gqa_scaled	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_gqa_scaled_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_gqa_scaled_expanded	(graph)	pass		pass	
 test_attention_4d_gqa_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_gqa_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_gqa_softcap_expanded	(graph)	pass		pass	
 test_attention_4d_gqa_with_past_and_present	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_gqa_with_past_and_present_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_gqa_with_past_and_present_expanded	(graph)	pass		pass	
 test_attention_4d_gqa_with_past_and_present_fp16	Attention	skip	output dtype 10	skip	output dtype 10
 test_attention_4d_gqa_with_past_and_present_fp16_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_attention_4d_scaled	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_scaled_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_scaled_expanded	(graph)	pass		pass	
 test_attention_4d_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_softcap_expanded	(graph)	pass		pass	
 test_attention_4d_softcap_neginf_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_softcap_neginf_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_softcap_neginf_mask_expanded	(graph)	pass		pass	
 test_attention_4d_softcap_neginf_mask_poison	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_softcap_neginf_mask_poison_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_softcap_neginf_mask_poison_expanded	(graph)	pass		pass	
 test_attention_4d_with_past_and_present	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_with_past_and_present_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_with_past_and_present_expanded	(graph)	pass		pass	
 test_attention_4d_with_past_and_present_qk_matmul	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_with_past_and_present_qk_matmul_bias	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_with_past_and_present_qk_matmul_bias_3d_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_with_past_and_present_qk_matmul_bias_3d_mask_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_with_past_and_present_qk_matmul_bias_3d_mask_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_with_past_and_present_qk_matmul_bias_3d_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_with_past_and_present_qk_matmul_bias_3d_mask_causal_expanded	(graph)	pass		pass	
+test_attention_4d_with_past_and_present_qk_matmul_bias_3d_mask_expanded	(graph)	pass		pass	
 test_attention_4d_with_past_and_present_qk_matmul_bias_4d_mask	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_with_past_and_present_qk_matmul_bias_4d_mask_causal	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_with_past_and_present_qk_matmul_bias_4d_mask_causal_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_with_past_and_present_qk_matmul_bias_4d_mask_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_with_past_and_present_qk_matmul_bias_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_with_past_and_present_qk_matmul_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_with_past_and_present_qk_matmul_bias_4d_mask_causal_expanded	(graph)	pass		pass	
+test_attention_4d_with_past_and_present_qk_matmul_bias_4d_mask_expanded	(graph)	pass		pass	
+test_attention_4d_with_past_and_present_qk_matmul_bias_expanded	(graph)	pass		pass	
+test_attention_4d_with_past_and_present_qk_matmul_expanded	(graph)	pass		pass	
 test_attention_4d_with_qk_matmul	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_with_qk_matmul_bias	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_with_qk_matmul_bias_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_attention_4d_with_qk_matmul_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_with_qk_matmul_bias_expanded	(graph)	pass		pass	
+test_attention_4d_with_qk_matmul_expanded	(graph)	pass		pass	
 test_attention_4d_with_qk_matmul_softcap	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_with_qk_matmul_softcap_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_with_qk_matmul_softcap_expanded	(graph)	pass		pass	
 test_attention_4d_with_qk_matmul_softmax	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
-test_attention_4d_with_qk_matmul_softmax_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_attention_4d_with_qk_matmul_softmax_expanded	(graph)	pass		pass	
 test_averagepool_1d_default	AveragePool	unsupported	AveragePool '': rank-4 only.	unsupported	AveragePool '': rank-4 only.
 test_averagepool_2d_ceil	AveragePool	unsupported	AveragePool '': ceil_mode.	unsupported	AveragePool '': ceil_mode.
 test_averagepool_2d_ceil_last_window_starts_on_pad	AveragePool	unsupported	AveragePool '': ceil_mode.	unsupported	AveragePool '': ceil_mode.
@@ -455,33 +455,33 @@ test_castlike_no_saturate_FLOAT_to_FLOAT8E5M2FNUZ	CastLike	skip	output dtype 20	
 test_castlike_no_saturate_FLOAT_to_FLOAT8E5M2FNUZ_expanded	Cast	skip	output dtype 20	skip	output dtype 20
 test_castlike_no_saturate_FLOAT_to_FLOAT8E5M2_expanded	Cast	skip	output dtype 19	skip	output dtype 19
 test_causal_conv_with_state_b1_c1_degenerate	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
-test_causal_conv_with_state_b1_c1_degenerate_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_b1_c1_degenerate_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_basic	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
-test_causal_conv_with_state_basic_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_basic_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_decode_step	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
 test_causal_conv_with_state_decode_step_expanded	(graph)	unsupported	Conv '': rank 3 (only 2-D convolution).	unsupported	Conv '': rank 3 (only 2-D convolution).
 test_causal_conv_with_state_fp16	CausalConvWithState	skip	output dtype 10	skip	output dtype 10
 test_causal_conv_with_state_fp16_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_causal_conv_with_state_kernel_size_one	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
-test_causal_conv_with_state_kernel_size_one_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_kernel_size_one_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_short_input_no_past_state	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
-test_causal_conv_with_state_short_input_no_past_state_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_short_input_no_past_state_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_silu	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
-test_causal_conv_with_state_silu_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_silu_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_silu_fp16	CausalConvWithState	skip	output dtype 10	skip	output dtype 10
 test_causal_conv_with_state_silu_fp16_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_causal_conv_with_state_silu_with_past_state	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
 test_causal_conv_with_state_silu_with_past_state_expanded	(graph)	unsupported	Conv '': rank 3 (only 2-D convolution).	unsupported	Conv '': rank 3 (only 2-D convolution).
 test_causal_conv_with_state_swish_alias	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
-test_causal_conv_with_state_swish_alias_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_swish_alias_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_with_bias	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
 test_causal_conv_with_state_with_bias_and_past_state	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
 test_causal_conv_with_state_with_bias_and_past_state_expanded	(graph)	unsupported	Conv '': rank 3 (only 2-D convolution).	unsupported	Conv '': rank 3 (only 2-D convolution).
-test_causal_conv_with_state_with_bias_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_causal_conv_with_state_with_bias_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_causal_conv_with_state_with_past_state	CausalConvWithState	unsupported	Op 'CausalConvWithState' not supported (node '').	unsupported	Op 'CausalConvWithState' not supported (node '').
 test_causal_conv_with_state_with_past_state_expanded	(graph)	unsupported	Conv '': rank 3 (only 2-D convolution).	unsupported	Conv '': rank 3 (only 2-D convolution).
-test_ceil	Ceil	unsupported	Op 'Ceil' not supported (node '').	unsupported	Op 'Ceil' not supported (node '').
-test_ceil_example	Ceil	unsupported	Op 'Ceil' not supported (node '').	unsupported	Op 'Ceil' not supported (node '').
+test_ceil	Ceil	pass		pass	
+test_ceil_example	Ceil	pass		pass	
 test_celu	Celu	unsupported	Op 'Celu' not supported (node '').	unsupported	Op 'Celu' not supported (node '').
 test_celu_expanded	(graph)	unsupported	Op 'Elu' not supported (node '').	unsupported	Op 'Elu' not supported (node '').
 test_center_crop_pad_crop	CenterCropPad	unsupported	Op 'CenterCropPad' not supported (node '').	unsupported	Op 'CenterCropPad' not supported (node '').
@@ -506,20 +506,20 @@ test_clip_default_int8_max_expanded	(graph)	skip	output dtype 3	skip	output dtyp
 test_clip_default_int8_min	Clip	skip	output dtype 3	skip	output dtype 3
 test_clip_default_int8_min_expanded	(graph)	skip	output dtype 3	skip	output dtype 3
 test_clip_default_max	Clip	pass-const		pass-const	
-test_clip_default_max_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_default_max_expanded	(graph)	pass		pass	
 test_clip_default_min	Clip	pass-const		pass-const	
-test_clip_default_min_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_default_min_expanded	(graph)	pass		pass	
 test_clip_example	Clip	pass-const		pass-const	
-test_clip_example_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
-test_clip_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_example_expanded	(graph)	pass		pass	
+test_clip_expanded	(graph)	pass		pass	
 test_clip_inbounds	Clip	pass-const		pass-const	
-test_clip_inbounds_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_inbounds_expanded	(graph)	pass		pass	
 test_clip_min_greater_than_max	Clip	pass-const		pass-const	
-test_clip_min_greater_than_max_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_min_greater_than_max_expanded	(graph)	pass		pass	
 test_clip_outbounds	Clip	pass-const		pass-const	
-test_clip_outbounds_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_outbounds_expanded	(graph)	pass		pass	
 test_clip_splitbounds	Clip	pass-const		pass-const	
-test_clip_splitbounds_expanded	(graph)	unsupported	Op 'Less' not supported (node '').	unsupported	Op 'Less' not supported (node '').
+test_clip_splitbounds_expanded	(graph)	pass		pass	
 test_col2im	Col2Im	unsupported	Op 'Col2Im' not supported (node '').	unsupported	Op 'Col2Im' not supported (node '').
 test_col2im_5d	Col2Im	unsupported	Op 'Col2Im' not supported (node '').	unsupported	Op 'Col2Im' not supported (node '').
 test_col2im_dilations	Col2Im	unsupported	Op 'Col2Im' not supported (node '').	unsupported	Op 'Col2Im' not supported (node '').
@@ -565,8 +565,8 @@ test_convtranspose_kernel_shape	ConvTranspose	unsupported	ConvTranspose 'test': 
 test_convtranspose_output_shape	ConvTranspose	unsupported	ConvTranspose '': only group=1, stride==kernel, no pad.	unsupported	ConvTranspose '': only group=1, stride==kernel, no pad.
 test_convtranspose_pad	ConvTranspose	unsupported	ConvTranspose '': only group=1, stride==kernel, no pad.	unsupported	ConvTranspose '': only group=1, stride==kernel, no pad.
 test_convtranspose_pads	ConvTranspose	unsupported	ConvTranspose '': only group=1, stride==kernel, no pad.	unsupported	ConvTranspose '': only group=1, stride==kernel, no pad.
-test_cos	Cos	unsupported	Op 'Cos' not supported (node '').	unsupported	Op 'Cos' not supported (node '').
-test_cos_example	Cos	unsupported	Op 'Cos' not supported (node '').	unsupported	Op 'Cos' not supported (node '').
+test_cos	Cos	pass		pass	
+test_cos_example	Cos	pass		pass	
 test_cosh	Cosh	unsupported	Op 'Cosh' not supported (node '').	unsupported	Op 'Cosh' not supported (node '').
 test_cosh_example	Cosh	unsupported	Op 'Cosh' not supported (node '').	unsupported	Op 'Cosh' not supported (node '').
 test_cumprod_1d	CumProd	skip	output dtype 11	skip	output dtype 11
@@ -627,12 +627,12 @@ test_div_uint16	Div	skip	output dtype 4	skip	output dtype 4
 test_div_uint32	Div	skip	output dtype 12	skip	output dtype 12
 test_div_uint64	Div	skip	output dtype 13	skip	output dtype 13
 test_div_uint8	Div	skip	output dtype 2	skip	output dtype 2
-test_dropout_default	Dropout	unsupported	Op 'Dropout' not supported (node '').	unsupported	Op 'Dropout' not supported (node '').
+test_dropout_default	Dropout	pass		pass	
 test_dropout_default_mask	Dropout	skip	output dtype 9	skip	output dtype 9
 test_dropout_default_mask_ratio	Dropout	skip	output dtype 9	skip	output dtype 9
-test_dropout_default_old	Dropout	unsupported	Op 'Dropout' not supported (node '').	unsupported	Op 'Dropout' not supported (node '').
-test_dropout_default_ratio	Dropout	unsupported	Op 'Dropout' not supported (node '').	unsupported	Op 'Dropout' not supported (node '').
-test_dropout_random_old	Dropout	unsupported	Op 'Dropout' not supported (node '').	unsupported	Op 'Dropout' not supported (node '').
+test_dropout_default_old	Dropout	pass		pass	
+test_dropout_default_ratio	Dropout	pass		pass	
+test_dropout_random_old	Dropout	pass		pass	
 test_dynamicquantizelinear	DynamicQuantizeLinear	skip	output dtype 2	skip	output dtype 2
 test_dynamicquantizelinear_expanded	(graph)	skip	output dtype 2	skip	output dtype 2
 test_dynamicquantizelinear_max_adjusted	DynamicQuantizeLinear	skip	output dtype 2	skip	output dtype 2
@@ -663,46 +663,46 @@ test_equal_uint32	Equal	skip	output dtype 9	skip	output dtype 9
 test_equal_uint64	Equal	skip	output dtype 9	skip	output dtype 9
 test_equal_uint8	Equal	skip	output dtype 9	skip	output dtype 9
 test_erf	Erf	pass		pass	
-test_exp	Exp	unsupported	Op 'Exp' not supported (node '').	unsupported	Op 'Exp' not supported (node '').
-test_exp_example	Exp	unsupported	Op 'Exp' not supported (node '').	unsupported	Op 'Exp' not supported (node '').
-test_expand_dim_changed	Expand	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
-test_expand_dim_unchanged	Expand	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_exp	Exp	pass		pass	
+test_exp_example	Exp	pass		pass	
+test_expand_dim_changed	Expand	pass		pass	
+test_expand_dim_unchanged	Expand	pass		pass	
 test_eyelike_populate_off_main_diagonal	EyeLike	skip	first input is not float	skip	first input is not float
 test_eyelike_with_dtype	EyeLike	skip	output dtype 11	skip	output dtype 11
 test_eyelike_without_dtype	EyeLike	skip	output dtype 6	skip	output dtype 6
-test_flatten_axis0	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_axis1	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_axis2	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_axis3	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_default_axis	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_negative_axis1	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_negative_axis2	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_negative_axis3	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
-test_flatten_negative_axis4	Flatten	unsupported	Op 'Flatten' not supported (node '').	unsupported	Op 'Flatten' not supported (node '').
+test_flatten_axis0	Flatten	pass		pass	
+test_flatten_axis1	Flatten	pass		pass	
+test_flatten_axis2	Flatten	pass		pass	
+test_flatten_axis3	Flatten	pass		pass	
+test_flatten_default_axis	Flatten	pass		pass	
+test_flatten_negative_axis1	Flatten	pass		pass	
+test_flatten_negative_axis2	Flatten	pass		pass	
+test_flatten_negative_axis3	Flatten	pass		pass	
+test_flatten_negative_axis4	Flatten	pass		pass	
 test_flexattention	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
 test_flexattention_causal_mask	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_causal_mask_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_causal_mask_expanded_ver26	(graph)	pass		pass	
 test_flexattention_diff_head_sizes	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_diff_head_sizes_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_diff_head_sizes_expanded_ver26	(graph)	pass		pass	
 test_flexattention_double	FlexAttention	skip	output dtype 11	skip	output dtype 11
 test_flexattention_double_expanded_ver26	(graph)	skip	output dtype 11	skip	output dtype 11
-test_flexattention_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_expanded_ver26	(graph)	pass		pass	
 test_flexattention_fp16	FlexAttention	skip	output dtype 10	skip	output dtype 10
 test_flexattention_fp16_expanded_ver26	(graph)	skip	output dtype 10	skip	output dtype 10
 test_flexattention_gqa	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_gqa_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_gqa_expanded_ver26	(graph)	pass		pass	
 test_flexattention_prob_mod	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_prob_mod_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_prob_mod_expanded_ver26	(graph)	pass		pass	
 test_flexattention_relative_positional	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_relative_positional_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_relative_positional_expanded_ver26	(graph)	pass		pass	
 test_flexattention_scaled	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_scaled_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_scaled_expanded_ver26	(graph)	pass		pass	
 test_flexattention_score_mod	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_score_mod_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
+test_flexattention_score_mod_expanded_ver26	(graph)	pass		pass	
 test_flexattention_soft_cap	FlexAttention	unsupported	Op 'FlexAttention' not supported (node '').	unsupported	Op 'FlexAttention' not supported (node '').
-test_flexattention_soft_cap_expanded_ver26	(graph)	unsupported	Op 'Expand' not supported (node '').	unsupported	Op 'Expand' not supported (node '').
-test_floor	Floor	unsupported	Op 'Floor' not supported (node '').	unsupported	Op 'Floor' not supported (node '').
-test_floor_example	Floor	unsupported	Op 'Floor' not supported (node '').	unsupported	Op 'Floor' not supported (node '').
+test_flexattention_soft_cap_expanded_ver26	(graph)	pass		pass	
+test_floor	Floor	pass		pass	
+test_floor_example	Floor	pass		pass	
 test_gather_0	Gather	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
 test_gather_1	Gather	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
 test_gather_2d_indices	Gather	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
@@ -779,9 +779,9 @@ test_gridsample_volumetric_nearest_align_corners_0	GridSample	unsupported	Op 'Gr
 test_gridsample_volumetric_nearest_align_corners_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
 test_gridsample_zeros_padding	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
 test_group_normalization_epsilon	GroupNormalization	unsupported	Op 'GroupNormalization' not supported (node '').	unsupported	Op 'GroupNormalization' not supported (node '').
-test_group_normalization_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_group_normalization_epsilon_expanded	(graph)	pass		pass	
 test_group_normalization_example	GroupNormalization	unsupported	Op 'GroupNormalization' not supported (node '').	unsupported	Op 'GroupNormalization' not supported (node '').
-test_group_normalization_example_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_group_normalization_example_expanded	(graph)	pass		pass	
 test_gru_batchwise	GRU	unsupported	Op 'GRU' not supported (node '').	unsupported	Op 'GRU' not supported (node '').
 test_gru_defaults	GRU	unsupported	Op 'GRU' not supported (node '').	unsupported	Op 'GRU' not supported (node '').
 test_gru_seq_length	GRU	unsupported	Op 'GRU' not supported (node '').	unsupported	Op 'GRU' not supported (node '').
@@ -838,62 +838,62 @@ test_l1normalization_axis_last	LpNormalization	unsupported	Op 'LpNormalization' 
 test_l2normalization_axis_0	LpNormalization	unsupported	Op 'LpNormalization' not supported (node '').	unsupported	Op 'LpNormalization' not supported (node '').
 test_l2normalization_axis_1	LpNormalization	unsupported	Op 'LpNormalization' not supported (node '').	unsupported	Op 'LpNormalization' not supported (node '').
 test_layer_normalization_2d_axis0	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_2d_axis0_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_2d_axis0_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_2d_axis0_expanded	(graph)	pass		pass	
+test_layer_normalization_2d_axis0_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_2d_axis1	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_2d_axis1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_2d_axis1_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_2d_axis1_expanded	(graph)	pass		pass	
+test_layer_normalization_2d_axis1_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_2d_axis_negative_1	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_2d_axis_negative_1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_2d_axis_negative_1_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_2d_axis_negative_1_expanded	(graph)	pass		pass	
+test_layer_normalization_2d_axis_negative_1_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_2d_axis_negative_2	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_2d_axis_negative_2_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_2d_axis_negative_2_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_2d_axis_negative_2_expanded	(graph)	pass		pass	
+test_layer_normalization_2d_axis_negative_2_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_3d_axis0_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_3d_axis0_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_3d_axis0_epsilon_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_3d_axis0_epsilon_expanded	(graph)	pass		pass	
+test_layer_normalization_3d_axis0_epsilon_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_3d_axis1_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_3d_axis1_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_3d_axis1_epsilon_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_3d_axis1_epsilon_expanded	(graph)	pass		pass	
+test_layer_normalization_3d_axis1_epsilon_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_3d_axis2_epsilon	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_3d_axis2_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_3d_axis2_epsilon_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_3d_axis2_epsilon_expanded	(graph)	pass		pass	
+test_layer_normalization_3d_axis2_epsilon_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_3d_axis_negative_1_epsilon	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_3d_axis_negative_1_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_3d_axis_negative_1_epsilon_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_3d_axis_negative_1_epsilon_expanded	(graph)	pass		pass	
+test_layer_normalization_3d_axis_negative_1_epsilon_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_3d_axis_negative_2_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_3d_axis_negative_2_epsilon_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	pass		pass	
+test_layer_normalization_3d_axis_negative_2_epsilon_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_3d_axis_negative_3_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_3d_axis_negative_3_epsilon_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	pass		pass	
+test_layer_normalization_3d_axis_negative_3_epsilon_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis0	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_4d_axis0_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis0_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis0_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis0_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis1	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_4d_axis1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis1_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis1_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis1_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis2	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_4d_axis2_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis2_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis2_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis2_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis3	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_4d_axis3_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis3_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis3_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis3_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_1	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_4d_axis_negative_1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis_negative_1_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis_negative_1_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis_negative_1_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_2	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_4d_axis_negative_2_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis_negative_2_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis_negative_2_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis_negative_2_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_3	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_4d_axis_negative_3_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis_negative_3_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis_negative_3_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis_negative_3_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_4	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
-test_layer_normalization_4d_axis_negative_4_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_4d_axis_negative_4_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_4d_axis_negative_4_expanded	(graph)	pass		pass	
+test_layer_normalization_4d_axis_negative_4_expanded_ver18	(graph)	pass		pass	
 test_layer_normalization_default_axis	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
-test_layer_normalization_default_axis_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_layer_normalization_default_axis_expanded_ver18	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_layer_normalization_default_axis_expanded	(graph)	pass		pass	
+test_layer_normalization_default_axis_expanded_ver18	(graph)	pass		pass	
 test_leakyrelu	LeakyRelu	pass		pass	
 test_leakyrelu_default	LeakyRelu	pass		pass	
 test_leakyrelu_default_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
@@ -925,35 +925,35 @@ test_less_uint32	Less	skip	output dtype 9	skip	output dtype 9
 test_less_uint64	Less	skip	output dtype 9	skip	output dtype 9
 test_less_uint8	Less	skip	output dtype 9	skip	output dtype 9
 test_linear_attention_decode_step	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_decode_step_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_linear_attention_decode_step_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_delta	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_delta_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_delta_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_explicit_scale	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_explicit_scale_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_explicit_scale_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_fp16	LinearAttention	skip	output dtype 10	skip	output dtype 10
 test_linear_attention_fp16_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_linear_attention_gated	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
 test_linear_attention_gated_delta	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
 test_linear_attention_gated_delta_beta_scalar	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_gated_delta_beta_scalar_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
-test_linear_attention_gated_delta_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_gated_delta_beta_scalar_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
+test_linear_attention_gated_delta_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_gated_delta_gqa	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_gated_delta_gqa_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_gated_delta_gqa_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_gated_delta_mqa	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_gated_delta_mqa_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
-test_linear_attention_gated_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_gated_delta_mqa_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
+test_linear_attention_gated_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_gated_per_head_decay	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_gated_per_head_decay_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_gated_per_head_decay_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_linear	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_linear_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_linear_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_linear_t1_no_past	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_linear_t1_no_past_expanded	(graph)	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').	unsupported	Int eval for 'ConstantOfShape' not implemented (node '').
+test_linear_attention_linear_t1_no_past_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_no_past_explicit_zeros	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_no_past_explicit_zeros_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_linear_attention_no_past_explicit_zeros_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_linear_attention_prefill_with_past	LinearAttention	unsupported	Op 'LinearAttention' not supported (node '').	unsupported	Op 'LinearAttention' not supported (node '').
-test_linear_attention_prefill_with_past_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
-test_log	Log	unsupported	Op 'Log' not supported (node '').	unsupported	Op 'Log' not supported (node '').
-test_log_example	Log	unsupported	Op 'Log' not supported (node '').	unsupported	Op 'Log' not supported (node '').
+test_linear_attention_prefill_with_past_expanded	(graph)	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
+test_log	Log	pass		pass	
+test_log_example	Log	pass		pass	
 test_logsoftmax_axis_0	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
 test_logsoftmax_axis_0_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
 test_logsoftmax_axis_0_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
@@ -1001,16 +1001,16 @@ test_matmul_4d	MatMul	pass		pass
 test_matmul_4d_1d	MatMul	unsupported	MatMul '': rank < 2.	unsupported	MatMul '': rank < 2.
 test_matmul_bcast	MatMul	pass		pass	
 test_matmulinteger	MatMulInteger	skip	output dtype 6	skip	output dtype 6
-test_max_example	Max	unsupported	Op 'Max' not supported (node '').	unsupported	Op 'Max' not supported (node '').
+test_max_example	Max	pass		pass	
 test_max_float16	Max	skip	output dtype 10	skip	output dtype 10
-test_max_float32	Max	unsupported	Op 'Max' not supported (node '').	unsupported	Op 'Max' not supported (node '').
+test_max_float32	Max	pass		pass	
 test_max_float64	Max	skip	output dtype 11	skip	output dtype 11
 test_max_int16	Max	skip	output dtype 5	skip	output dtype 5
 test_max_int32	Max	skip	output dtype 6	skip	output dtype 6
 test_max_int64	Max	skip	output dtype 7	skip	output dtype 7
 test_max_int8	Max	skip	output dtype 3	skip	output dtype 3
-test_max_one_input	Max	unsupported	Op 'Max' not supported (node '').	unsupported	Op 'Max' not supported (node '').
-test_max_two_inputs	Max	unsupported	Op 'Max' not supported (node '').	unsupported	Op 'Max' not supported (node '').
+test_max_one_input	Max	pass		pass	
+test_max_two_inputs	Max	pass		pass	
 test_max_uint16	Max	skip	output dtype 4	skip	output dtype 4
 test_max_uint32	Max	skip	output dtype 12	skip	output dtype 12
 test_max_uint64	Max	skip	output dtype 13	skip	output dtype 13
@@ -1040,26 +1040,26 @@ test_mean_example	Mean	unsupported	Op 'Mean' not supported (node '').	unsupporte
 test_mean_one_input	Mean	unsupported	Op 'Mean' not supported (node '').	unsupported	Op 'Mean' not supported (node '').
 test_mean_two_inputs	Mean	unsupported	Op 'Mean' not supported (node '').	unsupported	Op 'Mean' not supported (node '').
 test_melweightmatrix	MelWeightMatrix	skip	first input is not float	skip	first input is not float
-test_min_example	Min	unsupported	Op 'Min' not supported (node '').	unsupported	Op 'Min' not supported (node '').
+test_min_example	Min	pass		pass	
 test_min_float16	Min	skip	output dtype 10	skip	output dtype 10
-test_min_float32	Min	unsupported	Op 'Min' not supported (node '').	unsupported	Op 'Min' not supported (node '').
+test_min_float32	Min	pass		pass	
 test_min_float64	Min	skip	output dtype 11	skip	output dtype 11
 test_min_int16	Min	skip	output dtype 5	skip	output dtype 5
 test_min_int32	Min	skip	output dtype 6	skip	output dtype 6
 test_min_int64	Min	skip	output dtype 7	skip	output dtype 7
 test_min_int8	Min	skip	output dtype 3	skip	output dtype 3
-test_min_one_input	Min	unsupported	Op 'Min' not supported (node '').	unsupported	Op 'Min' not supported (node '').
-test_min_two_inputs	Min	unsupported	Op 'Min' not supported (node '').	unsupported	Op 'Min' not supported (node '').
+test_min_one_input	Min	pass		pass	
+test_min_two_inputs	Min	pass		pass	
 test_min_uint16	Min	skip	output dtype 4	skip	output dtype 4
 test_min_uint32	Min	skip	output dtype 12	skip	output dtype 12
 test_min_uint64	Min	skip	output dtype 13	skip	output dtype 13
 test_min_uint8	Min	skip	output dtype 2	skip	output dtype 2
 test_mish	Mish	unsupported	Op 'Mish' not supported (node '').	unsupported	Op 'Mish' not supported (node '').
-test_mish_expanded	(graph)	unsupported	Op 'Softplus' not supported (node '').	unsupported	Op 'Softplus' not supported (node '').
+test_mish_expanded	(graph)	pass		pass	
 test_mod_broadcast	Mod	skip	output dtype 6	skip	output dtype 6
 test_mod_int64_fmod	Mod	skip	output dtype 7	skip	output dtype 7
 test_mod_mixed_sign_float16	Mod	skip	output dtype 10	skip	output dtype 10
-test_mod_mixed_sign_float32	Mod	unsupported	Op 'Mod' not supported (node '').	unsupported	Op 'Mod' not supported (node '').
+test_mod_mixed_sign_float32	Mod	pass		pass	
 test_mod_mixed_sign_float64	Mod	skip	output dtype 11	skip	output dtype 11
 test_mod_mixed_sign_int16	Mod	skip	output dtype 5	skip	output dtype 5
 test_mod_mixed_sign_int32	Mod	skip	output dtype 6	skip	output dtype 6
@@ -1083,25 +1083,25 @@ test_mul_uint8	Mul	skip	output dtype 2	skip	output dtype 2
 test_mvn	MeanVarianceNormalization	unsupported	Op 'MeanVarianceNormalization' not supported (node '').	unsupported	Op 'MeanVarianceNormalization' not supported (node '').
 test_mvn_expanded	(graph)	unsupported	ReduceMean '': axes [0,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,2,3] (rank 4).
 test_mvn_expanded_ver18	(graph)	unsupported	ReduceMean '': axes [0,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,2,3] (rank 4).
-test_neg	Neg	unsupported	Op 'Neg' not supported (node '').	unsupported	Op 'Neg' not supported (node '').
-test_neg_example	Neg	unsupported	Op 'Neg' not supported (node '').	unsupported	Op 'Neg' not supported (node '').
+test_neg	Neg	pass		pass	
+test_neg_example	Neg	pass		pass	
 test_nesterov_momentum	Momentum	unsupported	Op 'Momentum' not supported (node '').	unsupported	Op 'Momentum' not supported (node '').
 test_nllloss_NC	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NC_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NCd1_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1_mean_weight_negative_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1_mean_weight_negative_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1_mean_weight_negative_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1_weight	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NCd1_weight_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1_weight_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1_weight_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1_weight_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NCd1d2_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2_no_weight_reduction_mean_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1d2_no_weight_reduction_mean_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1d2_no_weight_reduction_mean_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2_reduction_mean	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NCd1d2_reduction_mean_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2_reduction_sum	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
@@ -1113,11 +1113,11 @@ test_nllloss_NCd1d2_with_weight_reduction_mean_expanded	(graph)	unsupported	Op '
 test_nllloss_NCd1d2_with_weight_reduction_sum	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NCd1d2_with_weight_reduction_sum_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2_with_weight_reduction_sum_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1d2_with_weight_reduction_sum_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1d2_with_weight_reduction_sum_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2d3_none_no_weight_negative_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1d2d3_none_no_weight_negative_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1d2d3_none_no_weight_negative_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2d3_sum_weight_high_ii	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
-test_nllloss_NCd1d2d3_sum_weight_high_ii_expanded	(graph)	unsupported	Int eval for 'Equal' not implemented (node '').	unsupported	Int eval for 'Equal' not implemented (node '').
+test_nllloss_NCd1d2d3_sum_weight_high_ii_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2d3d4d5_mean_weight	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
 test_nllloss_NCd1d2d3d4d5_mean_weight_expanded	(graph)	unsupported	Op 'GatherElements' not supported (node '').	unsupported	Op 'GatherElements' not supported (node '').
 test_nllloss_NCd1d2d3d4d5_none_no_weight	NegativeLogLikelihoodLoss	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').	unsupported	Op 'NegativeLogLikelihoodLoss' not supported (node '').
@@ -1159,12 +1159,12 @@ test_or_bcast3v2d	Or	skip	output dtype 9	skip	output dtype 9
 test_or_bcast4v2d	Or	skip	output dtype 9	skip	output dtype 9
 test_or_bcast4v3d	Or	skip	output dtype 9	skip	output dtype 9
 test_or_bcast4v4d	Or	skip	output dtype 9	skip	output dtype 9
-test_pow	Pow	unsupported	Pow '': only a constant exponent of 2.	unsupported	Pow '': only a constant exponent of 2.
-test_pow_bcast_array	Pow	unsupported	Pow '': only a constant exponent of 2.	unsupported	Pow '': only a constant exponent of 2.
-test_pow_bcast_scalar	Pow	pass-const		pass-const	
-test_pow_example	Pow	unsupported	Pow '': only a constant exponent of 2.	unsupported	Pow '': only a constant exponent of 2.
-test_pow_types_float32_int32	Pow	unsupported	Pow '': only a constant exponent of 2.	unsupported	Pow '': only a constant exponent of 2.
-test_pow_types_float32_int64	Pow	unsupported	Pow '': only a constant exponent of 2.	unsupported	Pow '': only a constant exponent of 2.
+test_pow	Pow	pass		pass	
+test_pow_bcast_array	Pow	pass		pass	
+test_pow_bcast_scalar	Pow	pass		pass	
+test_pow_example	Pow	pass		pass	
+test_pow_types_float32_int32	Pow	pass		pass	
+test_pow_types_float32_int64	Pow	pass		pass	
 test_pow_types_float32_uint32	Pow	skip	input dtype 12	skip	input dtype 12
 test_pow_types_float32_uint64	Pow	skip	input dtype 13	skip	input dtype 13
 test_pow_types_int32_float32	Pow	skip	output dtype 6	skip	output dtype 6
@@ -1202,29 +1202,29 @@ test_range_bfloat16_type_positive_delta_expanded	(graph)	skip	output dtype 16	sk
 test_range_float16_type_positive_delta	Range	skip	output dtype 10	skip	output dtype 10
 test_range_float16_type_positive_delta_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_range_float_type_positive_delta	Range	unsupported	Op 'Range' not supported (node '').	unsupported	Op 'Range' not supported (node '').
-test_range_float_type_positive_delta_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_range_float_type_positive_delta_expanded	(graph)	unsupported	Op 'Loop' not supported (node '').	unsupported	Op 'Loop' not supported (node '').
 test_range_int32_type_negative_delta	Range	skip	output dtype 6	skip	output dtype 6
 test_range_int32_type_negative_delta_expanded	(graph)	skip	output dtype 6	skip	output dtype 6
-test_reciprocal	Reciprocal	unsupported	Op 'Reciprocal' not supported (node '').	unsupported	Op 'Reciprocal' not supported (node '').
-test_reciprocal_example	Reciprocal	unsupported	Op 'Reciprocal' not supported (node '').	unsupported	Op 'Reciprocal' not supported (node '').
+test_reciprocal	Reciprocal	pass		pass	
+test_reciprocal_example	Reciprocal	pass		pass	
 test_reduce_l1_default_axes_keepdims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_default_axes_keepdims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_default_axes_keepdims_random_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_default_axes_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_do_not_keepdims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_do_not_keepdims_example_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_do_not_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_do_not_keepdims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_do_not_keepdims_random_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_do_not_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_empty_set	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_empty_set_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_keep_dims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_keep_dims_example_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_keep_dims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_keep_dims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_keep_dims_random_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_keep_dims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_negative_axes_keep_dims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_negative_axes_keep_dims_example_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_negative_axes_keep_dims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l1_negative_axes_keep_dims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_negative_axes_keep_dims_random_expanded	(graph)	unsupported	Op 'Abs' not supported (node '').	unsupported	Op 'Abs' not supported (node '').
+test_reduce_l1_negative_axes_keep_dims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l2_default_axes_keepdims_example	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
 test_reduce_l2_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_l2_default_axes_keepdims_random	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
@@ -1260,7 +1260,7 @@ test_reduce_log_sum_exp_do_not_keepdims_example_expanded	(graph)	skip	output dty
 test_reduce_log_sum_exp_do_not_keepdims_random	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_do_not_keepdims_random_expanded	(graph)	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_empty_set	ReduceLogSumExp	unsupported	Op 'ReduceLogSumExp' not supported (node '').	unsupported	Op 'ReduceLogSumExp' not supported (node '').
-test_reduce_log_sum_exp_empty_set_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_reduce_log_sum_exp_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
 test_reduce_log_sum_exp_keepdims_example	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_keepdims_example_expanded	(graph)	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_keepdims_random	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
@@ -1396,53 +1396,53 @@ test_resize_upsample_sizes_nearest_round_prefer_ceil_asymmetric	Resize	unsupport
 test_reversesequence_batch	ReverseSequence	unsupported	Op 'ReverseSequence' not supported (node '').	unsupported	Op 'ReverseSequence' not supported (node '').
 test_reversesequence_time	ReverseSequence	unsupported	Op 'ReverseSequence' not supported (node '').	unsupported	Op 'ReverseSequence' not supported (node '').
 test_rms_normalization_2d_axis0	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_2d_axis0_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_2d_axis0_expanded	(graph)	unsupported	ReduceMean '': axes [0,1] (rank 2).	unsupported	ReduceMean '': axes [0,1] (rank 2).
 test_rms_normalization_2d_axis1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_2d_axis1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_2d_axis1_expanded	(graph)	pass		pass	
 test_rms_normalization_2d_axis_negative_1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_2d_axis_negative_1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_2d_axis_negative_1_expanded	(graph)	pass		pass	
 test_rms_normalization_2d_axis_negative_2	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_2d_axis_negative_2_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_2d_axis_negative_2_expanded	(graph)	unsupported	ReduceMean '': axes [0,1] (rank 2).	unsupported	ReduceMean '': axes [0,1] (rank 2).
 test_rms_normalization_3d_axis0_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis0_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_3d_axis0_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2] (rank 3).	unsupported	ReduceMean '': axes [0,1,2] (rank 3).
 test_rms_normalization_3d_axis1_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis1_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_3d_axis1_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [1,2] (rank 3).	unsupported	ReduceMean '': axes [1,2] (rank 3).
 test_rms_normalization_3d_axis2_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis2_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_3d_axis2_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis_negative_1_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis_negative_1_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_3d_axis_negative_1_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis_negative_2_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [1,2] (rank 3).	unsupported	ReduceMean '': axes [1,2] (rank 3).
 test_rms_normalization_3d_axis_negative_3_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2] (rank 3).	unsupported	ReduceMean '': axes [0,1,2] (rank 3).
 test_rms_normalization_4d_axis0	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis0_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis0_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).
 test_rms_normalization_4d_axis1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis1_expanded	(graph)	unsupported	ReduceMean '': axes [1,2,3] (rank 4).	unsupported	ReduceMean '': axes [1,2,3] (rank 4).
 test_rms_normalization_4d_axis2	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis2_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis2_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis3	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis3_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis3_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis_negative_1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis_negative_1_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis_negative_1_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis_negative_2	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis_negative_2_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis_negative_2_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis_negative_3	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis_negative_3_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis_negative_3_expanded	(graph)	unsupported	ReduceMean '': axes [1,2,3] (rank 4).	unsupported	ReduceMean '': axes [1,2,3] (rank 4).
 test_rms_normalization_4d_axis_negative_4	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis_negative_4_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_4d_axis_negative_4_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).
 test_rms_normalization_default_axis	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_default_axis_expanded	(graph)	unsupported	Op 'Cast' not supported (node '').	unsupported	Op 'Cast' not supported (node '').
+test_rms_normalization_default_axis_expanded	(graph)	pass		pass	
 test_rnn_seq_length	RNN	unsupported	Op 'RNN' not supported (node '').	unsupported	Op 'RNN' not supported (node '').
 test_roialign_aligned_false	RoiAlign	unsupported	Op 'RoiAlign' not supported (node '').	unsupported	Op 'RoiAlign' not supported (node '').
 test_roialign_aligned_true	RoiAlign	unsupported	Op 'RoiAlign' not supported (node '').	unsupported	Op 'RoiAlign' not supported (node '').
 test_roialign_mode_max	RoiAlign	unsupported	Op 'RoiAlign' not supported (node '').	unsupported	Op 'RoiAlign' not supported (node '').
 test_rotary_embedding	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
 test_rotary_embedding_3d_input	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
-test_rotary_embedding_3d_input_expanded	(graph)	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
-test_rotary_embedding_expanded	(graph)	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
+test_rotary_embedding_3d_input_expanded	(graph)	pass-const		pass-const	
+test_rotary_embedding_expanded	(graph)	pass-const		pass-const	
 test_rotary_embedding_interleaved	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
-test_rotary_embedding_interleaved_expanded	(graph)	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
+test_rotary_embedding_interleaved_expanded	(graph)	pass-const		pass-const	
 test_rotary_embedding_no_position_ids	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
 test_rotary_embedding_no_position_ids_expanded	(graph)	pass		pass	
 test_rotary_embedding_no_position_ids_interleaved	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
@@ -1450,10 +1450,10 @@ test_rotary_embedding_no_position_ids_interleaved_expanded	(graph)	pass		pass
 test_rotary_embedding_no_position_ids_rotary_dim	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
 test_rotary_embedding_no_position_ids_rotary_dim_expanded	(graph)	pass		pass	
 test_rotary_embedding_with_interleaved_rotary_dim	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
-test_rotary_embedding_with_interleaved_rotary_dim_expanded	(graph)	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
+test_rotary_embedding_with_interleaved_rotary_dim_expanded	(graph)	pass-const		pass-const	
 test_rotary_embedding_with_rotary_dim	RotaryEmbedding	unsupported	Op 'RotaryEmbedding' not supported (node '').	unsupported	Op 'RotaryEmbedding' not supported (node '').
-test_rotary_embedding_with_rotary_dim_expanded	(graph)	unsupported	Op 'Gather' not supported (node '').	unsupported	Op 'Gather' not supported (node '').
-test_round	Round	unsupported	Op 'Round' not supported (node '').	unsupported	Op 'Round' not supported (node '').
+test_rotary_embedding_with_rotary_dim_expanded	(graph)	pass-const		pass-const	
+test_round	Round	pass		pass	
 test_scan9_multi_state	Scan	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_scan9_scalar	Scan	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
 test_scan9_sum	Scan	unsupported	Op 'Scan' not supported (node '').	unsupported	Op 'Scan' not supported (node '').
@@ -1577,12 +1577,12 @@ test_shrink_soft	Shrink	unsupported	Op 'Shrink' not supported (node '').	unsuppo
 test_shrink_soft_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_sigmoid	Sigmoid	pass		pass	
 test_sigmoid_example	Sigmoid	pass		pass	
-test_sign	Sign	unsupported	Op 'Sign' not supported (node '').	unsupported	Op 'Sign' not supported (node '').
+test_sign	Sign	pass		pass	
 test_simple_rnn_batchwise	RNN	unsupported	Op 'RNN' not supported (node '').	unsupported	Op 'RNN' not supported (node '').
 test_simple_rnn_defaults	RNN	unsupported	Op 'RNN' not supported (node '').	unsupported	Op 'RNN' not supported (node '').
 test_simple_rnn_with_initial_bias	RNN	unsupported	Op 'RNN' not supported (node '').	unsupported	Op 'RNN' not supported (node '').
-test_sin	Sin	unsupported	Op 'Sin' not supported (node '').	unsupported	Op 'Sin' not supported (node '').
-test_sin_example	Sin	unsupported	Op 'Sin' not supported (node '').	unsupported	Op 'Sin' not supported (node '').
+test_sin	Sin	pass		pass	
+test_sin_example	Sin	pass		pass	
 test_sinh	Sinh	unsupported	Op 'Sinh' not supported (node '').	unsupported	Op 'Sinh' not supported (node '').
 test_sinh_example	Sinh	unsupported	Op 'Sinh' not supported (node '').	unsupported	Op 'Sinh' not supported (node '').
 test_size	Size	skip	output dtype 7	skip	output dtype 7
@@ -1616,10 +1616,10 @@ test_softmax_large_number_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not 
 test_softmax_negative_axis	Softmax	pass		pass	
 test_softmax_negative_axis_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
 test_softmax_negative_axis_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softplus	Softplus	unsupported	Op 'Softplus' not supported (node '').	unsupported	Op 'Softplus' not supported (node '').
-test_softplus_example	Softplus	unsupported	Op 'Softplus' not supported (node '').	unsupported	Op 'Softplus' not supported (node '').
-test_softplus_example_expanded_ver18	(graph)	unsupported	Op 'Exp' not supported (node '').	unsupported	Op 'Exp' not supported (node '').
-test_softplus_expanded_ver18	(graph)	unsupported	Op 'Exp' not supported (node '').	unsupported	Op 'Exp' not supported (node '').
+test_softplus	Softplus	pass		pass	
+test_softplus_example	Softplus	pass		pass	
+test_softplus_example_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
+test_softplus_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_softsign	Softsign	unsupported	Op 'Softsign' not supported (node '').	unsupported	Op 'Softsign' not supported (node '').
 test_softsign_example	Softsign	unsupported	Op 'Softsign' not supported (node '').	unsupported	Op 'Softsign' not supported (node '').
 test_softsign_example_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
@@ -1677,9 +1677,9 @@ test_sub_uint16	Sub	skip	output dtype 4	skip	output dtype 4
 test_sub_uint32	Sub	skip	output dtype 12	skip	output dtype 12
 test_sub_uint64	Sub	skip	output dtype 13	skip	output dtype 13
 test_sub_uint8	Sub	skip	output dtype 2	skip	output dtype 2
-test_sum_example	Sum	unsupported	Op 'Sum' not supported (node '').	unsupported	Op 'Sum' not supported (node '').
-test_sum_one_input	Sum	unsupported	Op 'Sum' not supported (node '').	unsupported	Op 'Sum' not supported (node '').
-test_sum_two_inputs	Sum	unsupported	Op 'Sum' not supported (node '').	unsupported	Op 'Sum' not supported (node '').
+test_sum_example	Sum	pass		pass	
+test_sum_one_input	Sum	pass		pass	
+test_sum_two_inputs	Sum	pass		pass	
 test_swish	Swish	unsupported	Op 'Swish' not supported (node '').	unsupported	Op 'Swish' not supported (node '').
 test_swish_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_tan	Tan	unsupported	Op 'Tan' not supported (node '').	unsupported	Op 'Tan' not supported (node '').
@@ -1702,8 +1702,8 @@ test_thresholdedrelu_default_expanded_ver18	(graph)	unsupported	Op 'CastLike' no
 test_thresholdedrelu_example	ThresholdedRelu	unsupported	Op 'ThresholdedRelu' not supported (node '').	unsupported	Op 'ThresholdedRelu' not supported (node '').
 test_thresholdedrelu_example_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_thresholdedrelu_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
-test_tile	Tile	unsupported	Op 'Tile' not supported (node '').	unsupported	Op 'Tile' not supported (node '').
-test_tile_precomputed	Tile	unsupported	Op 'Tile' not supported (node '').	unsupported	Op 'Tile' not supported (node '').
+test_tile	Tile	pass		pass	
+test_tile_precomputed	Tile	pass		pass	
 test_top_k	TopK	skip	output dtype 7	skip	output dtype 7
 test_top_k_negative_axis	TopK	skip	output dtype 7	skip	output dtype 7
 test_top_k_same_values	TopK	skip	output dtype 7	skip	output dtype 7

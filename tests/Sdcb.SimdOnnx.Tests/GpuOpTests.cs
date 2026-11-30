@@ -324,6 +324,72 @@ public class GpuOpTests
             Assert.True(Math.Abs(got[i] - want[i]) <= tol, $"{backend} [{i}] gpu {got[i]} vs cpu {want[i]}");
     }
 
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void MixedGraph_SeveralOutputs_MatchCpu(string backend)
+    {
+        // comparisons, Where, Not, Mod, Floor, variadic Max, bool casts, a rank-5 broadcast and three outputs
+        // (one of them a folded constant) on the GPU
+        OnnxModel m = RawGraphTests.MixedModel();
+        int[] shape = [2, 3, 4, 6];
+        float[] x = RawGraphTests.Data(144, 3);
+        var (o1, o2) = RawGraphTests.Reference(x);
+        float[][] got;
+        if (backend == "vulkan")
+        {
+            VkBackend be;
+            try { be = VkBackend.Default; _ = be.DeviceName; }
+            catch { Skip.If(true, "no vulkan device"); return; }
+            using VkInferenceSession s = be.NewSession(m, shape);
+            Assert.Equal(3, s.OutputCount);
+            x.CopyTo(s.Input);
+            s.Run();
+            got = Enumerable.Range(0, 3).Select(k => s.GetOutput(k).ToArray()).ToArray();
+            Assert.Equal([3], s.GetOutputShape(2));
+        }
+        else
+        {
+            Skip.IfNot(OperatingSystem.IsMacOS(), "no metal device");
+            MetalBackend mb;
+            try { mb = MetalBackend.Default; _ = mb.DeviceName; }
+            catch { Skip.If(true, "no metal device"); return; }
+            using MtlInferenceSession s = mb.NewSession(m, shape);
+            Assert.Equal(3, s.OutputCount);
+            x.CopyTo(s.Input);
+            s.Run();
+            got = Enumerable.Range(0, 3).Select(k => s.GetOutput(k).ToArray()).ToArray();
+        }
+        // fp16 storage: x has two decimals, |x| <= 3
+        for (int i = 0; i < o1.Length; i++)
+        {
+            Assert.True(Math.Abs(got[0][i] - o1[i]) <= 0.01f || Math.Abs(x[i] - 0.5f) < 0.01f, $"{backend} out1[{i}] {got[0][i]} vs {o1[i]} (x {x[i]})");
+            Assert.True(Math.Abs(got[1][i] - o2[i]) <= 0.02f, $"{backend} out2[{i}] {got[1][i]} vs {o2[i]}");
+        }
+        Assert.Equal([0f, 1f, 2f], got[2]);
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void UnaryMath_MatchesCpu(string backend)
+    {
+        // every ExecOp.Unary kind the CPU and the GPU shaders share
+        foreach (string op in new[] { "Exp", "Log", "Floor", "Ceil", "Neg", "Abs", "Reciprocal", "Round", "Sign", "Sin", "Cos", "Softplus" })
+        {
+            var b = new OnnxBuilder().Opset(13).Input("x", 1, 2, 5, 7);
+            if (op is "Log" or "Reciprocal") b.Node("Abs", ["x"], ["ax"]).Init("e", [0.25f]).Node("Add", ["ax", "e"], ["xx"]);
+            else b.Node("Identity", ["x"], ["xx"]);
+            byte[] model = b.Node(op, ["xx"], ["y"]).Output("y").Build();
+            Check(backend, OnnxModel.Load(model), [1, 2, 5, 7], op);
+        }
+        // comparisons and logic through ew2 (strided) and ew2v (dense vec4)
+        foreach (string op in new[] { "Less", "Greater", "Equal", "LessOrEqual", "GreaterOrEqual", "Max", "Min", "Mod" })
+        {
+            byte[] model = new OnnxBuilder().Opset(13).Input("x", 1, 4, 5, 8).Init("t", [0.3f, -0.2f, 0.9f, 0f], 1, 4, 1, 1)
+                .Node(op, ["x", "t"], ["c"]).Node("Cast", ["c"], ["y"], ("to", 1)).Output("y").Build();
+            Check(backend, OnnxModel.Load(model), [1, 4, 5, 8], op);
+        }
+    }
+
     /// <summary>CPU fused plan against the unfused one (fusions must not change the math beyond rounding).</summary>
     private static void CheckCpuFusion(OnnxModel m, int[] shape, string what)
     {

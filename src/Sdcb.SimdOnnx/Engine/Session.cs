@@ -68,6 +68,14 @@ internal sealed unsafe class InferenceSession : IDisposable
     public string GetInputName(int index) => _plan.Values[_plan.Inputs[index]].Name;
     /// <summary>The output tensor after <see cref="Run"/>.</summary>
     public ReadOnlySpan<float> Output => GetSpan(_outputValue);
+    /// <summary>Number of graph outputs (<see cref="GetOutput(int)"/>).</summary>
+    public int OutputCount => _plan.Outputs.Length;
+    /// <summary>Graph output <paramref name="index"/> (graph order; 0 is <see cref="Output"/>) after <see cref="Run"/>.</summary>
+    public ReadOnlySpan<float> GetOutput(int index) => GetSpan(_plan.Outputs[index]);
+    /// <summary>Logical shape of graph output <paramref name="index"/>.</summary>
+    public int[] GetOutputShape(int index) => _plan.Values[_plan.Outputs[index]].Shape;
+    /// <summary>Name of graph output <paramref name="index"/>.</summary>
+    public string GetOutputName(int index) => _plan.OutputName(index);
 
     public Span<float> GetSpan(int valueId)
     {
@@ -173,6 +181,11 @@ internal sealed unsafe class InferenceSession : IDisposable
                 break;
             }
             case ExecOp.Sqrt: Ops.Sqrt(GetIn(n.In[0]), GetSpan(n.Out[0])); break;
+            case ExecOp.Unary: GenericOps.Unary(GetIn(n.In[0]), GetSpan(n.Out[0]), ((UnaryP)n.P!).Kind, ((UnaryP)n.P!).Arg); break;
+            case ExecOp.Where:
+                GenericOps.Where(GetIn(n.In[0]), PhysAligned(n.In[0], n.Out[0]), GetIn(n.In[1]), PhysAligned(n.In[1], n.Out[0]),
+                    GetIn(n.In[2]), PhysAligned(n.In[2], n.Out[0]), GetSpan(n.Out[0]), values[n.Out[0]].PhysShape);
+                break;
             case ExecOp.HardSwish: Ops.Activation(GetIn(n.In[0]), GetSpan(n.Out[0]), ActivationKind.HardSwish); break;
             case ExecOp.Swish: Ops.Activation(GetIn(n.In[0]), GetSpan(n.Out[0]), ActivationKind.Swish); break;
             case ExecOp.LeakyRelu or ExecOp.Tanh or ExecOp.Clip:
