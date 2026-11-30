@@ -1,0 +1,32 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+#include "idx.glsl"
+// GatherND: tuple t = i / slice addresses data dims b .. b+m-1 (sizes z, strides s) inside its batch
+// (t / perBatch, batchStride elements each); o[i] = x[that slice + i % slice].
+// scatter != 0: ScatterND's scatter pass (data copied before, no batch dims): o[that slice + i % slice] = x[i]
+// (x = updates).
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) readonly buffer I { float idx[]; };
+layout(set = 0, binding = 2) buffer O { ET o[]; };
+
+layout(push_constant) uniform PC {
+    uint total, slice, m, perBatch, batchStride, scatter;
+    uint z0, z1, z2, z3, z4, z5;
+    uint s0, s1, s2, s3, s4, s5;
+} p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.total) return;
+    uint sz[6] = uint[6](p.z0, p.z1, p.z2, p.z3, p.z4, p.z5);
+    uint st[6] = uint[6](p.s0, p.s1, p.s2, p.s3, p.s4, p.s5);
+    uint t = i / p.slice, r = i % p.slice;
+    uint off = (t / p.perBatch) * p.batchStride;
+    for (uint k = 0u; k < p.m; k++) off += uint(wrapIdx(idx[t * p.m + k], int(sz[k]))) * st[k];
+    if (p.scatter != 0u) o[off + r] = x[i];
+    else o[i] = x[off + r];
+}

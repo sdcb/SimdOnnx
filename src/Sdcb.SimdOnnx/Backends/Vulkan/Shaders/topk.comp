@@ -1,0 +1,126 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// TopK indices: one 256-thread workgroup per row (outer x inner rows, axis length n, stride inner).
+// 1) radix select (4 x 8-bit passes, MSB first) finds the k-th best orderable key T and how many
+//    elements equal to T are taken (the lowest indices first: onnxruntime's tie order);
+// 2) compaction: every key > T, then the first `need` keys == T in index order (per-thread
+//    contiguous chunks + an exclusive scan of their counts);
+// 3) bitonic sort of the kp (power of two >= k, <= 1024) candidates, best first, ties by index.
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) writeonly buffer O { float o[]; };
+
+layout(push_constant) uniform PC {
+    uint n, k, inner, kp, largest;
+} p;
+
+shared uint hist[256];
+shared uint sk[1024];
+shared uint si[1024];
+shared uint scan[256];
+shared uint s_prefix, s_need, s_gt;
+
+uint keyOf(float v)
+{
+    if (isnan(v)) return 0u;
+    uint b = floatBitsToUint(v);
+    uint k = (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
+    return p.largest != 0u ? k : ~k;
+}
+
+// a is better than b: larger key, then lower index
+bool better(uint ka, uint ia, uint kb, uint ib) { return ka > kb || (ka == kb && ia < ib); }
+
+void main()
+{
+    uint tid = gl_LocalInvocationID.x;
+    uint row = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+    uint outerI = row / p.inner, innerI = row % p.inner;
+    uint base = outerI * p.n * p.inner + innerI;
+    uint obase = outerI * p.k * p.inner + innerI;
+
+    if (tid == 0u) { s_prefix = 0u; s_need = p.k; }
+    uint mask = 0u;
+    for (int shift = 24; shift >= 0; shift -= 8)
+    {
+        hist[tid] = 0u;
+        barrier();
+        uint prefix = s_prefix;
+        for (uint j = tid; j < p.n; j += 256u)
+        {
+            uint key = keyOf(float(x[base + j * p.inner]));
+            if ((key & mask) == prefix) atomicAdd(hist[(key >> uint(shift)) & 255u], 1u);
+        }
+        barrier();
+        if (tid == 0u)
+        {
+            uint need = s_need, cum = 0u;
+            int b = 255;
+            for (; b > 0; b--)
+            {
+                if (cum + hist[b] >= need) break;
+                cum += hist[b];
+            }
+            s_need = need - cum;
+            s_prefix = prefix | (uint(b) << uint(shift));
+        }
+        mask |= 255u << uint(shift);
+        barrier();
+    }
+    uint T = s_prefix, need = s_need;   // take every key > T and the first `need` keys == T
+
+    // compaction over contiguous per-thread chunks (index order for the == T ones)
+    uint chunk = (p.n + 255u) / 256u;
+    uint j0 = min(tid * chunk, p.n), j1 = min(j0 + chunk, p.n);
+    uint eq = 0u;
+    for (uint j = j0; j < j1; j++)
+        if (keyOf(float(x[base + j * p.inner])) == T) eq++;
+    scan[tid] = eq;
+    if (tid == 0u) s_gt = 0u;
+    barrier();
+    if (tid == 0u)
+    {
+        uint acc = 0u;
+        for (uint t = 0u; t < 256u; t++) { uint c = scan[t]; scan[t] = acc; acc += c; }
+    }
+    barrier();
+    uint eqRank = scan[tid];
+    uint gtTotal = p.k - need;
+    for (uint j = j0; j < j1; j++)
+    {
+        uint key = keyOf(float(x[base + j * p.inner]));
+        if (key > T)
+        {
+            uint slot = atomicAdd(s_gt, 1u);
+            sk[slot] = key; si[slot] = j;
+        }
+        else if (key == T)
+        {
+            if (eqRank < need) { sk[gtTotal + eqRank] = key; si[gtTotal + eqRank] = j; }
+            eqRank++;
+        }
+    }
+    for (uint t = p.k + tid; t < p.kp; t += 256u) { sk[t] = 0u; si[t] = 0xFFFFFFFFu; }
+    barrier();
+
+    // bitonic sort, best first
+    for (uint size = 2u; size <= p.kp; size <<= 1u)
+        for (uint stride = size >> 1u; stride > 0u; stride >>= 1u)
+        {
+            for (uint i = tid; i < p.kp; i += 256u)
+            {
+                uint l = i ^ stride;
+                if (l > i)
+                {
+                    bool desc = (i & size) == 0u;   // this block sorts best-first
+                    uint ka = sk[i], ia = si[i], kb = sk[l], ib = si[l];
+                    bool swap = desc ? better(kb, ib, ka, ia) : better(ka, ia, kb, ib);
+                    if (swap) { sk[i] = kb; si[i] = ib; sk[l] = ka; si[l] = ia; }
+                }
+            }
+            barrier();
+        }
+    for (uint t = tid; t < p.k; t += 256u) o[obase + t * p.inner] = float(si[t]);
+}

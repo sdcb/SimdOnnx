@@ -254,6 +254,12 @@ internal sealed class LayoutPlanner
                     ? L(n.In[0]) : Layout.Identity(_values[n.Out[0]].Shape.Length));
                 break;
             }
+            case ExecOp.TopK or ExecOp.GatherElements or ExecOp.ScatterElements or ExecOp.Gather or ExecOp.GatherND
+                or ExecOp.ScatterND or ExecOp.ArgMax or ExecOp.OneHot:
+                // index ops address every operand in the logical (ONNX) layout
+                for (int k = 0; k < n.In.Length; k++) Need(n, k, Layout.Identity(_values[n.In[k]].Shape.Length));
+                SetOut(n, Layout.Identity(_values[n.Out[0]].Shape.Length));
+                break;
             case ExecOp.MatMul:
             {
                 Need(n, 0, Layout.Identity(_values[n.In[0]].Shape.Length));

@@ -41,7 +41,7 @@ internal sealed class VkDispatch
 /// shader math, reductions included, is fp32); conv bias and LayerNorm params
 /// stay fp32. Const bytes therefore differ per backend and per precision.
 /// </summary>
-internal sealed class VkGraphModel : IDisposable
+internal sealed partial class VkGraphModel : IDisposable
 {
     private readonly VkDevice _dev;
     private readonly ExecPlan _plan;
@@ -122,6 +122,9 @@ internal sealed class VkGraphModel : IDisposable
                 case ChannelGateP gp:
                     Need(n.In[1], CK.F32); Need(n.In[2], CK.F32);
                     Need(gp.B1, CK.F32); Need(gp.B2, CK.F32);
+                    break;
+                case TopKP or IndexP or ArgP or OneHotP:
+                    foreach (var (iv, f32) in IndexConsts(n)) Need(iv, f32 ? CK.F32 : CK.Raw);
                     break;
                 default:
                     foreach (int iv in n.In) Need(iv, CK.Raw);
@@ -1030,6 +1033,11 @@ internal sealed class VkGraphModel : IDisposable
                 output.Add(ND("unary2", [Bind(n.In[0]), Bind(n.Out[0])], PcOfF([(uint)nOut(), 4u + (uint)up.Kind], up.Arg, 0f), ux, uy));
                 break;
             }
+
+            case ExecOp.TopK or ExecOp.GatherElements or ExecOp.ScatterElements or ExecOp.Gather or ExecOp.GatherND
+                or ExecOp.ScatterND or ExecOp.ArgMax or ExecOp.OneHot:
+                EmitIndex(n, output);
+                break;
 
             case ExecOp.Where:
             {

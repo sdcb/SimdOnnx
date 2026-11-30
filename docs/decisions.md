@@ -331,3 +331,25 @@ no pinned input shapes. What the engine does so they run (sdcb/SimdOnnx#10):
   blocks in a rank-5 Unsqueeze / Add / Squeeze).
 - The layout pass gives a consumer a zero-copy view in exactly the layout it asked for when the producer's
   layout only differs in where size-1 dims sit (Concat addressed its operands by the wrong physical shape).
+
+## 2026-11-30 — Runtime index ops: TopK, Gather / GatherElements / GatherND, ScatterElements / ScatterND, ArgMax, OneHot
+
+PP-DocLayoutV3 (query selection, reading order) and SLANet_plus (the decoder step inside its `Loop`) index tensors
+with indices computed at run time. These ops follow the float32 convention above:
+
+- **Every index op runs in the logical layout** (one LayoutPlanner rule: operands relayout to identity) and the ones
+  producing indices (TopK, ArgMax / ArgMin) are typed int64, so a GPU plan holding them gets fp32 storage. Index
+  operands are always read from fp32 buffers on the GPU: a constant one is packed `ConstKind.F32` even in an fp16
+  graph, so constant indices above 2048 stay exact there too.
+- **TopK is two exec nodes:** `ExecOp.TopK` writes the indices (best first, ties by the lower index — onnxruntime's
+  order), and a GatherElements reads the values. On the GPU one 256-thread workgroup per row does a radix select
+  (4 × 8-bit passes over orderable keys), compacts the candidates in index order and bitonic-sorts them in shared
+  memory: K ≤ 1024 (DocLayoutV3 uses 300; ~0.05 ms for 300 of 13125 on an RTX 3080 Ti). Larger K is refused.
+- **Scatters copy, then write** (two dispatches on the GPU); with duplicate index tuples the CPU keeps the last
+  update and the GPU an arbitrary one, as ONNX leaves it undefined. Reductions (add / mul / max / min) are refused.
+- **Out-of-range indices are clamped** instead of failing (onnxruntime rejects them): a bad index cannot read or
+  write outside the tensor, on any backend.
+- `Range` with runtime start / limit / delta is refused: its length would be data-dependent, which a plan compiled
+  per input shape cannot hold.
+- Metal kernels exist for fp16 (`_h`) and fp32 (`_f`) data storage; `MtlGraphModel.IndexKernel` picks the build
+  matching the graph's storage.

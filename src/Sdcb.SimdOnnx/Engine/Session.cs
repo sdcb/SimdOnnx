@@ -356,6 +356,43 @@ internal sealed unsafe class InferenceSession : IDisposable
                 Sample.PRelu(GetIn(n.In[0]), GetSpan(n.Out[0]), ((PReluP)n.P!).Slope, inner);
                 break;
             }
+            case ExecOp.TopK:
+            {
+                var p = (TopKP)n.P!;
+                IndexOps.TopK(GetIn(n.In[0]), values[n.In[0]].Shape, p.Axis, p.K, p.Largest, GetSpan(n.Out[0]));
+                break;
+            }
+            case ExecOp.GatherElements:
+                IndexOps.GatherElements(GetIn(n.In[0]), values[n.In[0]].Shape, GetIn(n.In[1]), values[n.In[1]].Shape,
+                    ((IndexP)n.P!).Axis, GetSpan(n.Out[0]));
+                break;
+            case ExecOp.ScatterElements:
+                IndexOps.ScatterElements(GetIn(n.In[0]), values[n.In[0]].Shape, GetIn(n.In[1]), values[n.In[1]].Shape,
+                    GetIn(n.In[2]), ((IndexP)n.P!).Axis, GetSpan(n.Out[0]));
+                break;
+            case ExecOp.Gather:
+                IndexOps.Gather(GetIn(n.In[0]), values[n.In[0]].Shape, GetIn(n.In[1]), ((IndexP)n.P!).Axis, GetSpan(n.Out[0]));
+                break;
+            case ExecOp.GatherND:
+                IndexOps.GatherND(GetIn(n.In[0]), values[n.In[0]].Shape, GetIn(n.In[1]), values[n.In[1]].Shape,
+                    ((IndexP)n.P!).BatchDims, GetSpan(n.Out[0]));
+                break;
+            case ExecOp.ScatterND:
+                IndexOps.ScatterND(GetIn(n.In[0]), values[n.In[0]].Shape, GetIn(n.In[1]), values[n.In[1]].Shape,
+                    GetIn(n.In[2]), GetSpan(n.Out[0]));
+                break;
+            case ExecOp.ArgMax:
+            {
+                var p = (ArgP)n.P!;
+                IndexOps.Arg(GetIn(n.In[0]), values[n.In[0]].Shape, p.Axis, p.Max, p.SelectLast, GetSpan(n.Out[0]));
+                break;
+            }
+            case ExecOp.OneHot:
+            {
+                var p = (OneHotP)n.P!;
+                IndexOps.OneHot(GetIn(n.In[0]), values[n.Out[0]].Shape, p.Axis, p.Depth, p.Off, p.On, GetSpan(n.Out[0]));
+                break;
+            }
             case ExecOp.Ext:
                 n.Ext!.RunCpu(this, n);
                 break;

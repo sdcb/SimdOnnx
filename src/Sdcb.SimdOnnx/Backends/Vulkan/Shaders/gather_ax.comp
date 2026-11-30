@@ -1,0 +1,21 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+#include "idx.glsl"
+// Gather along an axis: o[outer, j, inner] = x[outer, idx[j], inner] (ni indices, axis length len).
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) readonly buffer I { float idx[]; };
+layout(set = 0, binding = 2) writeonly buffer O { ET o[]; };
+
+layout(push_constant) uniform PC { uint total, ni, inner, len; } p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.total) return;
+    uint in_ = i % p.inner, t = i / p.inner;
+    uint j = t % p.ni, outer = t / p.ni;
+    o[i] = x[(outer * p.len + uint(wrapIdx(idx[j], int(p.len)))) * p.inner + in_];
+}

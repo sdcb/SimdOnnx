@@ -9,7 +9,7 @@ namespace Sdcb.SimdOnnx.Engine;
 /// Mod/Concat/Slice on int64 scalars) is evaluated at compile time; remaining
 /// float ops are emitted with fully resolved shapes.
 /// </summary>
-internal static class GraphCompiler
+internal static partial class GraphCompiler
 {
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static ExecPlan Compile(OnnxModel model, ReadOnlySpan<int> inputShape) =>
@@ -38,7 +38,7 @@ internal static class GraphCompiler
         out int[] outShape, out int[] st, out int[] en, out int[] step) =>
         Compiler.SliceBounds(inShape, starts, ends, axes, steps, out outShape, out st, out en, out step);
 
-    private sealed class Compiler
+    private sealed partial class Compiler
     {
         private readonly OnnxModel _m;
         private readonly List<CValue> _values = [];
@@ -144,7 +144,9 @@ internal static class GraphCompiler
                 int elems = 1;
                 foreach (int d in shape) elems *= d;
                 int buf = NewBuf(elems);
-                _inputValues.Add(AddValue(new CValue { Name = inputs[k].Name, Shape = shape, DType = 1, Buf = buf }));
+                // an integer / bool graph input is a runtime integer (float32-carried); keep its ONNX type
+                int dtype = inputs[k].ElementType is 0 or OnnxTensorData.TypeFloat ? 1 : inputs[k].ElementType;
+                _inputValues.Add(AddValue(new CValue { Name = inputs[k].Name, Shape = shape, DType = dtype, Buf = buf }));
             }
             _inputValue = _inputValues[0];
             foreach (OnnxNodeData cn in g.Nodes)
@@ -163,11 +165,17 @@ internal static class GraphCompiler
             {
                 if (!_byName.TryGetValue(outName, out int ov))
                     throw new ArgumentException($"Tensor '{outName}' is not produced by the graph.", nameof(opt));
+                // a folded constant (shape math) still becomes a value the plan writes
+                if (V(ov).Buf < 0) ov = MaterializeOutput(ov, outName, []);
                 return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [ov], opt);
             }
             if (g.Outputs.Count == 0) throw new NotSupportedException("The graph has no output.");
             if (g.Outputs.Count == 1)
-                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [_byName[g.Outputs[0].Name]], opt);
+            {
+                int ov = _byName[g.Outputs[0].Name];
+                if (V(ov).Buf < 0) ov = MaterializeOutput(ov, g.Outputs[0].Name, []);
+                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [ov], opt);
+            }
             int[] outputValues = new int[g.Outputs.Count];
             for (int k = 0; k < outputValues.Length; k++)
             {
@@ -1764,6 +1772,17 @@ internal static class GraphCompiler
                 case "Pow": EmitPow(n); break;
                 case "GridSample": EmitGridSample(n); break;
                 case "PRelu": EmitPRelu(n); break;
+                case "TopK": EmitTopK(n); break;
+                case "GatherElements": EmitGatherElements(n); break;
+                case "ScatterElements" or "Scatter": EmitScatterElements(n); break;
+                case "Gather": EmitGather(n); break;
+                case "GatherND": EmitGatherND(n); break;
+                case "ScatterND": EmitScatterND(n); break;
+                case "ArgMax": EmitArg(n, max: true); break;
+                case "ArgMin": EmitArg(n, max: false); break;
+                case "OneHot": EmitOneHot(n); break;
+                case "Range":
+                    throw new NotSupportedException($"Range '{n.Name}': runtime start / limit / delta give a data-dependent length.");
                 default:
                     throw new NotSupportedException($"Op '{op}' not supported (node '{n.Name}').");
             }
@@ -2389,12 +2408,13 @@ internal static class GraphCompiler
         private void EmitConcat(OnnxNodeData n)
         {
             int axis = (int)n.IntAttr("axis");
-            int[] ins = Inputs(n);
+            // integer constants joined with runtime values (index tuples) become float constants
+            int[] ins = Array.ConvertAll(Inputs(n), FloatOperand);
             int[] shape = (int[])V(ins[0]).Shape.Clone();
             int rank = shape.Length;
             if (axis < 0) axis += rank;
             shape[axis] = ins.Sum(id => V(id).Shape[axis]);
-            Emit(ExecOp.Concat, ins, ActivationValue(n.Outputs[0], shape),
+            Emit(ExecOp.Concat, ins, TypedValue(n.Outputs[0], shape, V(ins[0]).DType),
                 new ConcatP { Axis = axis }, n);
         }
 

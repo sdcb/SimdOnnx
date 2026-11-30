@@ -1,0 +1,36 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+#include "idx.glsl"
+// GatherElements: o[i] = x[i with axis := idx[i]] (rank <= 6; sh = indices / output dims, st = data strides).
+// scatter != 0: ScatterElements' scatter pass (the data copy ran before): o[i with axis := idx[i]] = x[i] (x = updates).
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) readonly buffer I { float idx[]; };
+layout(set = 0, binding = 2) buffer O { ET o[]; };
+
+layout(push_constant) uniform PC {
+    uint total, rank, axis, axisLen;
+    uint sh0, sh1, sh2, sh3, sh4, sh5;
+    uint st0, st1, st2, st3, st4, st5;
+    uint scatter;
+} p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.total) return;
+    uint sh[6] = uint[6](p.sh0, p.sh1, p.sh2, p.sh3, p.sh4, p.sh5);
+    uint st[6] = uint[6](p.st0, p.st1, p.st2, p.st3, p.st4, p.st5);
+    uint rem = i, off = 0u;
+    for (int d = int(p.rank) - 1; d >= 0; d--)
+    {
+        uint c = rem % sh[d];
+        rem /= sh[d];
+        if (uint(d) == p.axis) c = uint(wrapIdx(idx[i], int(p.axisLen)));
+        off += c * st[d];
+    }
+    if (p.scatter != 0u) o[off] = x[i];
+    else o[i] = x[off];
+}

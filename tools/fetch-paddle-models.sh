@@ -20,4 +20,5 @@ fetch PP-LCNet_x1_0_doc_ori "$hf/PaddlePaddle/PP-LCNet_x1_0_doc_ori_onnx/resolve
 fetch PP-LCNet_x1_0_table_cls "$hf/PaddlePaddle/PP-LCNet_x1_0_table_cls_onnx/resolve/605f623b09f67a562bae77e781d5d5266f14905a/inference.onnx" f8e4cb1b58a29bebd36852edcb238b53e0acefa75116a8a4db443f13dbc72b0b
 fetch en_PP-OCRv5_mobile_rec "$hf/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b/inference.onnx" b5f833dfc5d0eb71da397b4efa06ebeee9b431b690a47d6af40d77d8eabc557f
 fetch PP-OCRv4_mobile_seal_det "https://raw.githubusercontent.com/sdcb/SimdPaddleOCR.Models/6fbe8869b4b8dfea3cf45cbfcc093334b2b95b00/models/PP-OCRv4_mobile_seal_det/inference.onnx" 1d559581c8e8ef19a7f6d3b82f267ff51da31d863dd44ebb2bd02dd5f1a99d12
+fetch PP-DocLayoutV3 "$hf/PaddlePaddle/PP-DocLayoutV3_onnx/resolve/46bbdf188bb0a772c08aed74882ce7e51a8f1ea6/inference.onnx" 45bf71750b00739a41fc209f132eb104a4d6b5bb29483c9078164d8b87cf28ba
 touch "$dest/.complete"

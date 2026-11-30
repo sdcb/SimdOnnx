@@ -45,6 +45,15 @@ internal enum ExecOp
     PRelu,           // x >= 0 ? x : slope[c] * x, per-channel constant slope (PReluP)
     SpaceToBatch,    // [N,C,H,W] -> [N·b², C, ⌈H/b⌉, ⌈W/b⌉], batch n·b² + i·b + j = pixels (y·b + i, x·b + j), zeros past H / W (BlockP)
     BatchToSpace,    // the inverse, cropped to the output's H, W (BlockP)
+    // ---- runtime index ops (indices are float32-carried integers, see docs/decisions.md); logical layout ----
+    TopK,            // In = [x] -> indices of the K best along an axis, sorted (TopKP); values come from a GatherElements
+    GatherElements,  // In = [data, indices]: out[i] = data[i with axis := indices[i]] (IndexP)
+    ScatterElements, // In = [data, indices, updates]: out = data; out[i with axis := indices[i]] = updates[i] (IndexP)
+    Gather,          // In = [data, indices]: out = data[:axis] + indices.shape + data[axis+1:] (IndexP)
+    GatherND,        // In = [data, indices [.., m]]: index tuples into the leading dims after BatchDims (IndexP)
+    ScatterND,       // In = [data, indices [.., m], updates]: out = data with the addressed slices replaced (IndexP)
+    ArgMax,          // In = [x]: index of the max (Min: the min) along an axis (ArgP); keepdims is a shape-only matter
+    OneHot,          // In = [indices]: out = indices == d ? On : Off, depth inserted at Axis (OneHotP)
 }
 
 internal enum ActivationKind { None, Relu, Sigmoid, Gelu, HardSwish, Swish }
@@ -69,6 +78,42 @@ internal sealed class UnaryP
 }
 
 // ---- per-op parameter records (resolved at compile time) ----
+
+/// <summary>TopK: the indices of the <see cref="K"/> largest (or smallest) values along <see cref="Axis"/>, best
+/// first; equal values keep the lower index first (onnxruntime's order).</summary>
+internal sealed class TopKP
+{
+    public int Axis;
+    public int K;
+    public bool Largest = true;
+    public override string ToString() => $"axis={Axis} k={K} {(Largest ? "largest" : "smallest")}";
+}
+
+/// <summary>Axis (Gather / GatherElements / ScatterElements) or batch dims (GatherND / ScatterND) of an index op.</summary>
+internal sealed class IndexP
+{
+    public int Axis;
+    public int BatchDims;
+    public override string ToString() => $"axis={Axis} batch_dims={BatchDims}";
+}
+
+/// <summary>ArgMax / ArgMin along <see cref="Axis"/> (the output shape already dropped or kept the axis).</summary>
+internal sealed class ArgP
+{
+    public int Axis;
+    public bool Max = true;
+    public bool SelectLast;
+    public override string ToString() => $"{(Max ? "max" : "min")} axis={Axis}{(SelectLast ? " last" : "")}";
+}
+
+/// <summary>OneHot: out = (indices wrapped into [0, Depth)) == d ? On : Off, d along output axis <see cref="Axis"/>.</summary>
+internal sealed class OneHotP
+{
+    public int Axis;
+    public int Depth;
+    public float Off, On = 1f;
+    public override string ToString() => $"axis={Axis} depth={Depth}";
+}
 
 internal sealed class ConvP
 {

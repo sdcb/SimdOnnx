@@ -74,12 +74,13 @@ internal static class NodeConformance
         var outputs = new List<OnnxTensorData>();
         for (int j = 0; File.Exists(Path.Combine(set, $"output_{j}.pb")); j++) outputs.Add(ReadPb(Path.Combine(set, $"output_{j}.pb")));
         if (outputs.Count == 0) return "skip\tno outputs";
-        if (outputs.FirstOrDefault(o => o.DataType != OnnxTensorData.TypeFloat) is { } nf)
+        // integer outputs (indices, counts: int32 / int64) are float32-carried at runtime and compared exactly
+        if (outputs.FirstOrDefault(o => o.DataType is not (OnnxTensorData.TypeFloat or OnnxTensorData.TypeInt32 or OnnxTensorData.TypeInt64)) is { } nf)
             return $"skip\toutput dtype {nf.DataType}";
         if (inputs.FirstOrDefault(t => t.DataType is not (OnnxTensorData.TypeFloat or 6 or 7)) is { } bad)
             return $"skip\tinput dtype {bad.DataType}";
-        if (inputs.Count == 0 || inputs[0].DataType != OnnxTensorData.TypeFloat)
-            return "skip\tfirst input is not float";
+        if (inputs.Count == 0)
+            return "skip\tno inputs";
 
         Exception? first = null;
         foreach (bool bakeAll in new[] { false, true })
@@ -108,7 +109,9 @@ internal static class NodeConformance
         var runtime = new List<(OnnxTensorData data, string name)>();
         for (int i = 0; i < inputs.Count; i++)
         {
-            bool bake = inputs[i].DataType != OnnxTensorData.TypeFloat || (bakeAll && i > 0);
+            // integer inputs are baked (compile-time shape math), except an integer first input: it is fed as a
+            // runtime integer (float32-carried) tensor, which exercises the runtime integer / index kernels
+            bool bake = i > 0 && (inputs[i].DataType != OnnxTensorData.TypeFloat || bakeAll);
             if (!bake) { runtime.Add((inputs[i], graphInputs[i].Name)); continue; }
             OnnxTensorData t = inputs[i];
             t.Name = graphInputs[i].Name;
@@ -226,10 +229,10 @@ internal static class NodeConformance
         sb.Append("the ONNX backend node tests of onnx ").Append(Tag).Append(" run on the CPU (`NodeTests`). Do not edit by hand: ");
         sb.Append("`SIMDONNX_WRITE_MANIFEST=1 dotnet test tests/Sdcb.SimdOnnx.Tests -f net10.0 --filter FullyQualifiedName~NodeTests` rewrites both files.\n\n");
         sb.Append("How to read it:\n\n");
-        sb.Append("- A test **passes** when every float output is within ONNX's backend-test tolerance (|a − b| ≤ 1e-7 + 1e-3·|b|). ");
-        sb.Append("Integer inputs (shapes, indices) are baked in as constants, because the engine evaluates integer tensors at compile time; ");
+        sb.Append("- A test **passes** when every float output is within ONNX's backend-test tolerance (|a − b| ≤ 1e-7 + 1e-3·|b|) and every int32 / int64 output (indices: float32 at runtime) matches exactly. ");
+        sb.Append("Integer inputs (shapes, indices) are baked in as constants, because the engine evaluates integer shape math at compile time; ");
         sb.Append("`pass-const` means the test also needed its other float inputs (e.g. weights, Clip bounds) as constants.\n");
-        sb.Append("- **Skipped** tests have non-float outputs or inputs the engine does not take (bool, string, fp16, int8, sequences, …). ");
+        sb.Append("- **Skipped** tests have outputs other than float / int32 / int64, or inputs the engine does not take (bool, string, fp16, int8, sequences, …). ");
         sb.Append("They are not counted in the per-op totals below.\n");
         sb.Append("- NCHW and NHWC are the two CPU plan layouts (`CompileOptions.Nhwc`).\n\n");
 

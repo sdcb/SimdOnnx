@@ -161,4 +161,113 @@ public class RawModelTests
             for (int i = 0; i < ya.Length; i++) Assert.True(Math.Abs(ya[i] - yb[i]) <= 1e-5f, $"[{i}] raw {ya[i]} vs simplified {yb[i]}");
         }
     }
+
+    // ---------------- PP-DocLayoutV3 (RT-DETR: GridSample, TopK, GatherND, ScatterND, three outputs) ----------------
+
+    private sealed record DocLayoutGolden(int Count, float[][] Det, bool[][] Mask);
+
+    private static readonly Lazy<DocLayoutGolden> s_docLayout = new(() =>
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RawModels", "doclayout.json")));
+        var rows = doc.RootElement.GetProperty("rows").EnumerateArray().ToArray();
+        return new DocLayoutGolden(doc.RootElement.GetProperty("count").GetInt32(),
+            rows.Select(r => r.GetProperty("det").EnumerateArray().Select(x => x.GetSingle()).ToArray()).ToArray(),
+            rows.Select(r =>
+            {
+                byte[] bits = Convert.FromBase64String(r.GetProperty("mask").GetString()!);
+                return Enumerable.Range(0, 200 * 200).Select(i => (bits[i >> 3] & (0x80 >> (i & 7))) != 0).ToArray();
+            }).ToArray());
+    });
+
+    /// <summary>The synthetic 800x800 page of tools/make-doclayout-golden.py: a title bar, six blocks of text lines.</summary>
+    internal static float[] DocLayoutPage()
+    {
+        var v = new float[800 * 800];
+        for (int y = 0; y < 800; y++)
+            for (int x = 0; x < 800; x++)
+            {
+                float p = 1f;
+                foreach ((int x0, int x1) in new[] { (60, 380), (420, 740) })
+                    foreach ((int y0, int y1) in new[] { (80, 300), (340, 520), (560, 760) })
+                        if (x >= x0 && x < x1 && y >= y0 && y < y1 && (y - y0) % 18 < 10 && x * 7 / 23 % 9 != 0) p = 0.1f;
+                if (x >= 200 && x < 600 && y >= 25 && y < 55 && x * 5 / 31 % 7 != 0) p = 0f;
+                v[y * 800 + x] = p;
+            }
+        var img = new float[3 * 800 * 800];
+        for (int c = 0; c < 3; c++) v.CopyTo(img, c * 800 * 800);
+        return img;
+    }
+
+    /// <summary>Inputs in graph order (im_shape, image, scale_factor) and the shapes of the later two.</summary>
+    private static (float[][] inputs, CompileOptions opt) DocLayoutInputs() =>
+        ([[800f, 800f], DocLayoutPage(), [1f, 1f]],
+         new CompileOptions(CompileOptions.DefaultNhwc) { InputShapes = [[1, 3, 800, 800], [1, 2]] });
+
+    /// <summary>The first eight detections (score gaps above 5e-4) by position, all twelve by class and box,
+    /// their masks to 0.5 % of the pixels; <paramref name="tol"/> on scores and box corners (px / 1000).</summary>
+    private static void VerifyDocLayout(float[][] got, float tol, string what)
+    {
+        DocLayoutGolden g = s_docLayout.Value;
+        Assert.Equal(300 * 7, got[0].Length);
+        Assert.Equal(g.Count, (int)got[1][0]);
+        for (int r = 0; r < g.Det.Length; r++)
+        {
+            int q = r;
+            if (r >= 8)
+            {
+                // tail rows score within 1e-4 of each other: find the same detection near its position
+                q = Enumerable.Range(Math.Max(0, r - 3), 7).Where(k => k < 300).OrderBy(k =>
+                    Math.Abs(got[0][k * 7] - g.Det[r][0]) * 1e6 + Enumerable.Range(2, 4).Max(j => Math.Abs(got[0][k * 7 + j] - g.Det[r][j]))).First();
+            }
+            Assert.True(got[0][q * 7] == g.Det[r][0], $"{what}: row {r} class {got[0][q * 7]} vs onnxruntime {g.Det[r][0]}");
+            Assert.True(Math.Abs(got[0][q * 7 + 1] - g.Det[r][1]) <= tol, $"{what}: row {r} score {got[0][q * 7 + 1]} vs {g.Det[r][1]}");
+            for (int j = 2; j < 6; j++)
+                Assert.True(Math.Abs(got[0][q * 7 + j] - g.Det[r][j]) <= tol * 1000, $"{what}: row {r} box[{j - 2}] {got[0][q * 7 + j]} vs {g.Det[r][j]}");
+            int diff = 0;
+            for (int i = 0; i < 200 * 200; i++) if (got[2][q * 40000 + i] > 0.5f != g.Mask[r][i]) diff++;
+            Assert.True(diff <= 200, $"{what}: row {r} mask differs in {diff} of 40000 pixels");
+        }
+    }
+
+    [SkippableFact]
+    public void DocLayoutV3_Cpu_MatchesOnnxRuntime()
+    {
+        OnnxModel m = Load("PP-DocLayoutV3");
+        var (inputs, opt) = DocLayoutInputs();
+        ExecPlan plan = GraphCompiler.Compile(m, [1, 2], opt);
+        Assert.True(plan.RuntimeIntegers, "TopK / GatherND indices are runtime integers");
+        using var s = new InferenceSession(plan);
+        Assert.Equal(3, s.OutputCount);
+        for (int i = 0; i < 3; i++) inputs[i].CopyTo(s.GetInput(i));
+        s.Run();
+        VerifyDocLayout(Enumerable.Range(0, 3).Select(k => s.GetOutput(k).ToArray()).ToArray(), 1e-3f, "cpu");
+    }
+
+    [SkippableFact]
+    public void DocLayoutV3_Gpu_MatchesOnnxRuntime()
+    {
+        OnnxModel m = Load("PP-DocLayoutV3");
+        var (inputs, opt) = DocLayoutInputs();
+        bool ran = false;
+        VkBackend? be = null;
+        try { be = VkBackend.Default; _ = be.DeviceName; } catch { be = null; }
+        if (be is not null)
+        {
+            using VkInferenceSession s = be.NewSession(m, [1, 2], opt);
+            for (int i = 0; i < 3; i++) inputs[i].CopyTo(s.GetInput(i));
+            s.Run();
+            // runtime integers: the whole graph runs with fp32 storage
+            VerifyDocLayout(Enumerable.Range(0, 3).Select(k => s.GetOutput(k).ToArray()).ToArray(), 2e-3f, "vulkan");
+            ran = true;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            using MtlInferenceSession s = MetalBackend.Default.NewSession(m, [1, 2], opt);
+            for (int i = 0; i < 3; i++) inputs[i].CopyTo(s.GetInput(i));
+            s.Run();
+            VerifyDocLayout(Enumerable.Range(0, 3).Select(k => s.GetOutput(k).ToArray()).ToArray(), 2e-3f, "metal");
+            ran = true;
+        }
+        Skip.IfNot(ran, "no GPU device");
+    }
 }

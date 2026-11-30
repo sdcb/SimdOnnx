@@ -1,0 +1,21 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// OneHot: o[outer, d, inner] = (idx[outer, inner] wrapped into [0, depth)) == d ? on : off.
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer I { float idx[]; };
+layout(set = 0, binding = 1) writeonly buffer O { ET o[]; };
+
+layout(push_constant) uniform PC { uint total, depth, inner; float off, on; } p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.total) return;
+    uint in_ = i % p.inner, t = i / p.inner;
+    uint d = t % p.depth, outer = t / p.depth;
+    int v = int(idx[outer * p.inner + in_]);
+    if (v < 0) v += int(p.depth);
+    o[i] = ET(v == int(d) ? p.on : p.off);
+}

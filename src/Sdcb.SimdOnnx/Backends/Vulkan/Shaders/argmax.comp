@@ -1,0 +1,29 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// ArgMax / ArgMin along an axis (length n, stride inner): one thread per output row; the first index on
+// ties unless selectLast. Output: the index as a float32-carried integer.
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) writeonly buffer O { float o[]; };
+
+layout(push_constant) uniform PC { uint rows, n, inner, isMax, selectLast; } p;
+
+void main()
+{
+    uint r = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (r >= p.rows) return;
+    uint outer = r / p.inner, in_ = r % p.inner;
+    uint b = outer * p.n * p.inner + in_;
+    float best = float(x[b]);
+    uint bi = 0u;
+    for (uint j = 1u; j < p.n; j++)
+    {
+        float v = float(x[b + j * p.inner]);
+        bool bt = p.isMax != 0u ? (p.selectLast != 0u ? v >= best : v > best)
+                                : (p.selectLast != 0u ? v <= best : v < best);
+        if (bt || (isnan(best) && !isnan(v))) { best = v; bi = j; }
+    }
+    o[r] = float(bi);
+}

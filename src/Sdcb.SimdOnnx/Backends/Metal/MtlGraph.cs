@@ -157,7 +157,7 @@ internal sealed class MtlConstStore
 /// buffers. Activations and packed weights are stored as fp16; all shader math
 /// is fp32; conv bias and LayerNorm params stay fp32.
 /// </summary>
-internal sealed class MtlGraphModel : IDisposable
+internal sealed partial class MtlGraphModel : IDisposable
 {
     private readonly MtlDevice _dev;
     private readonly ExecPlan _plan;
@@ -235,6 +235,9 @@ internal sealed class MtlGraphModel : IDisposable
                 case ConvTP tp:
                     Need(n.In[1], CK.ConvTW);
                     Need(tp.BiasValue, CK.F32);
+                    break;
+                case TopKP or IndexP or ArgP or OneHotP:
+                    foreach (var (iv, f32) in IndexConsts(n)) Need(iv, f32 ? CK.F32 : CK.Raw);
                     break;
                 default:
                     foreach (int iv in n.In) Need(iv, CK.Raw);
@@ -779,6 +782,11 @@ internal sealed class MtlGraphModel : IDisposable
                 yield return ND("unary2", [Bind(n.In[0]), Bind(n.Out[0])], PcOfF([(uint)nOut(), 4u + (uint)up.Kind], up.Arg, 0f), G((uint)nOut()));
                 break;
             }
+
+            case ExecOp.TopK or ExecOp.GatherElements or ExecOp.ScatterElements or ExecOp.Gather or ExecOp.GatherND
+                or ExecOp.ScatterND or ExecOp.ArgMax or ExecOp.OneHot:
+                foreach (MtlDispatch d in EmitIndex(n)) yield return d;
+                break;
 
             case ExecOp.Where:
             {
