@@ -715,3 +715,39 @@ kernel void attn_d64(device const half* q [[buffer(0)]], device const half* k [[
     uint tid = lid.x;
     attn_body<64, 32>(q, k, v, o, p, wg, tid, kt, vt);
 }
+
+// ---- reduce: [outer, r, inner] -> [outer, inner], fp32 accumulation; kind 0 sum, 1 mean, 2 max, 3 min ----
+struct PcReduce { uint outs, r, inner, kind; };
+static inline float reduce_comb(float a, float b, uint kind)
+{
+    return kind <= 1u ? a + b : kind == 2u ? max(a, b) : min(a, b);
+}
+// one thread per output, a serial loop over r (strided columns or short rows)
+kernel void reduce(device const half* x [[buffer(0)]],
+                   device half* o [[buffer(1)]],
+                   constant PcReduce& p [[buffer(2)]],
+                   uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.outs) return;
+    uint ou = gid / p.inner, in_ = gid % p.inner;
+    uint base = ou * p.r * p.inner + in_;
+    float a = float(x[base]);
+    for (uint j = 1u; j < p.r; j++) a = reduce_comb(a, float(x[base + j * p.inner]), p.kind);
+    o[gid] = half(p.kind == 1u ? a / float(p.r) : a);
+}
+// contiguous rows (inner == 1): one simdgroup per row, 8 rows per threadgroup
+kernel void reduce_rows(device const half* x [[buffer(0)]],
+                        device half* o [[buffer(1)]],
+                        constant PcReduce& p [[buffer(2)]],
+                        uint wg [[threadgroup_position_in_grid]],
+                        uint tid [[thread_position_in_threadgroup]])
+{
+    uint lane = tid & 31u;
+    uint row = wg * 8u + (tid >> 5);
+    if (row >= p.outs) return;
+    uint base = row * p.r;
+    float a = p.kind <= 1u ? 0.0f : float(x[base]);
+    for (uint j = lane; j < p.r; j += 32u) a = reduce_comb(a, float(x[base + j]), p.kind);
+    a = p.kind <= 1u ? simd_sum(a) : p.kind == 2u ? simd_max(a) : simd_min(a);
+    if (lane == 0u) o[row] = half(p.kind == 1u ? a / float(p.r) : a);
+}
