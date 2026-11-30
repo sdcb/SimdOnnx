@@ -435,6 +435,26 @@ internal sealed class MtlGraphModel : IDisposable
                 break;
             }
 
+            case ExecOp.ReduceMean or ExecOp.Reduce:
+            {
+                CValue x = V[n.In[0]];
+                long outer, r, inner;
+                uint kind;
+                if (n.P is ReduceP rp) { (outer, r, inner) = rp.Split(x); kind = (uint)rp.Kind; }
+                else
+                {
+                    r = x.Shape[^1];
+                    if (shapeIn(0)[^1] != r) throw new NotSupportedException("Metal ReduceMean: last axis not innermost");
+                    outer = x.ElementCount / r; inner = 1; kind = (uint)ReduceKind.Mean;
+                }
+                uint outs = checked((uint)(outer * inner));
+                if (inner == 1 && r >= 64)   // one simdgroup per row, 8 rows per threadgroup
+                    yield return ND("reduce_rows", [Bind(n.In[0]), Bind(n.Out[0])], PcOf(outs, (uint)r, 1u, kind), (outs + 7) / 8, name: "reduce");
+                else
+                    yield return ND("reduce", [Bind(n.In[0]), Bind(n.Out[0])], PcOf(outs, (uint)r, (uint)inner, kind), G(outs), name: "reduce");
+                break;
+            }
+
             case ExecOp.Elementwise:
             {
                 var p = (EwP)n.P!;
@@ -462,6 +482,7 @@ internal sealed class MtlGraphModel : IDisposable
                         _ => (0f, 0f),
                     };
                     if (p.Op == EwOp.Div && k == 1) ok = false;   // c / x is not affine
+                    if (p.Op is EwOp.Min or EwOp.Max) ok = false;
                     if (ok) ak = k;
                 }
                 if (ak >= 0)
@@ -612,10 +633,11 @@ internal sealed class MtlGraphModel : IDisposable
                 uint m = (uint)a.Shape[^2], k = (uint)a.Shape[^1], nn = (uint)b.Shape[^1];
                 uint batch = (uint)(o.ElementCount / ((long)m * nn));
                 long aBatch = a.ElementCount / ((long)m * k), bBatch = b.ElementCount / ((long)k * nn);
-                if (aBatch != batch || (bBatch != batch && bBatch != 1))
-                    throw new NotSupportedException("Metal MatMul: batch broadcast");
+                // one operand shared by every batch (stride 0) or both batched alike
+                if ((aBatch != batch && aBatch != 1) || (bBatch != batch && bBatch != 1))
+                    throw new NotSupportedException("Metal MatMul: partial batch broadcast");
                 yield return ND("gemm", [Bind(n.In[0]), Bind(n.In[1]), B(-1, CK.F32), Bind(n.Out[0])],
-                    PcOf(m, nn, k, 0u, m * k, bBatch == 1 ? 0u : k * nn, m * nn),
+                    PcOf(m, nn, k, 0u, aBatch == 1 ? 0u : m * k, bBatch == 1 ? 0u : k * nn, m * nn),
                     (nn + 63) / 64, (m + 63) / 64, batch, name: "matmul");
                 break;
             }
@@ -746,9 +768,10 @@ internal sealed class MtlGraphModel : IDisposable
                 break;
             }
 
-            case ExecOp.Unary:
+            case ExecOp.Unary or ExecOp.Sqrt:
             {
-                var up = (UnaryP)n.P!;
+                // unary2 modes 4 + UnaryKind (a standalone Sqrt is UnaryKind.Sqrt)
+                var up = n.P as UnaryP ?? new UnaryP { Kind = UnaryKind.Sqrt };
                 yield return ND("unary2", [Bind(n.In[0]), Bind(n.Out[0])], PcOfF([(uint)nOut(), 4u + (uint)up.Kind], up.Arg, 0f), G((uint)nOut()));
                 break;
             }

@@ -1,7 +1,8 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "et.glsl"
-// Elementwise unary: mode 0 relu, 1 sigmoid, 2 erf, 3 gelu, 4 copy, 5 hardswish, 6 swish
+// Elementwise unary: mode 0 relu, 1 sigmoid, 2 erf, 3 gelu, 4 copy, 5 hardswish, 6 swish,
+// 7 + UnaryKind: 7 exp, 8 log, 9 floor, 10 ceil, 11 neg, 12 abs, 13 reciprocal, 14 round (half to even), 15 sign, 16 sqrt
 layout(local_size_x = 256) in;
 
 layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
@@ -41,6 +42,16 @@ void main()
     else if (p.mode == 3u) r = 0.5 * v * (1.0 + ferf(v * 0.7071067811865475));
     else if (p.mode == 5u) r = v * clamp(v * (1.0 / 6.0) + 0.5, 0.0, 1.0);
     else if (p.mode == 6u) r = v / (1.0 + fexp(-v));
+    else if (p.mode == 7u) r = exp(v);
+    else if (p.mode == 8u) r = log(v);
+    else if (p.mode == 9u) r = floor(v);
+    else if (p.mode == 10u) r = ceil(v);
+    else if (p.mode == 11u) r = -v;
+    else if (p.mode == 12u) r = abs(v);
+    else if (p.mode == 13u) r = 1.0 / v;
+    else if (p.mode == 14u) r = roundEven(v);
+    else if (p.mode == 15u) r = sign(v);
+    else if (p.mode == 16u) r = sqrt(v);
     else r = v;
     o[i] = ET(r);
 }

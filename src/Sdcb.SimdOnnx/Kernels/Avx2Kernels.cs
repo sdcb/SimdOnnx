@@ -738,13 +738,15 @@ internal static unsafe partial class Avx2Kernels
         0 => V256.Add(a, b),
         1 => V256.Subtract(a, b),
         2 => V256.Multiply(a, b),
+        4 => V256.Min(a, b),
+        5 => V256.Max(a, b),
         _ => V256.Divide(a, b),
     };
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float EwScalar(float a, float b, int op) => op switch
     {
-        0 => a + b, 1 => a - b, 2 => a * b, _ => a / b,
+        0 => a + b, 1 => a - b, 2 => a * b, 4 => MathF.Min(a, b), 5 => MathF.Max(a, b), _ => a / b,
     };
 
     // ======================== bilinear resize (half-pixel) ========================

@@ -501,6 +501,35 @@ internal sealed class VkGraphModel : IDisposable
                 break;
             }
 
+            case ExecOp.ReduceMean or ExecOp.Reduce:
+            {
+                CValue x = V[n.In[0]];
+                long outer, r, inner;
+                uint kind;
+                if (n.P is ReduceP rp) { (outer, r, inner) = rp.Split(x); kind = (uint)rp.Kind; }
+                else
+                {
+                    // mean over the last axis (the layout pass keeps it innermost)
+                    r = x.Shape[^1];
+                    if (shapeIn(0)[^1] != r) throw new NotSupportedException("Vulkan ReduceMean: last axis not innermost");
+                    outer = x.ElementCount / r; inner = 1; kind = (uint)ReduceKind.Mean;
+                }
+                uint outs = checked((uint)(outer * inner));
+                if (inner == 1 && r >= 128)
+                {
+                    uint gx = Math.Min(outs, 65535u);
+                    output.Add(ND("reduce", [Bind(n.In[0]), Bind(n.Out[0])], PcOf(outs, (uint)r, 1u, kind, 1u),
+                        gx, (outs + gx - 1) / gx, name: "reduce"));
+                }
+                else
+                {
+                    (uint rx, uint ry) = G2(outs);
+                    output.Add(ND("reduce", [Bind(n.In[0]), Bind(n.Out[0])], PcOf(outs, (uint)r, (uint)inner, kind, 0u),
+                        rx, ry, name: "reduce"));
+                }
+                break;
+            }
+
             case ExecOp.Elementwise:
             {
                 var p = (EwP)n.P!;
@@ -528,6 +557,7 @@ internal sealed class VkGraphModel : IDisposable
                         _ => (0f, 0f),
                     };
                     if (p.Op == EwOp.Div && k == 1) ok = false;   // c / x is not affine
+                    if (p.Op is EwOp.Min or EwOp.Max) ok = false;
                     if (ok) ak = k;
                 }
                 if (ak >= 0)
@@ -991,9 +1021,10 @@ internal sealed class VkGraphModel : IDisposable
                 break;
             }
 
-            case ExecOp.Unary:
+            case ExecOp.Unary or ExecOp.Sqrt:
             {
-                var up = (UnaryP)n.P!;
+                // unary2 modes 4 + UnaryKind (a standalone Sqrt is UnaryKind.Sqrt)
+                var up = n.P as UnaryP ?? new UnaryP { Kind = UnaryKind.Sqrt };
                 (uint ux, uint uy) = G2((uint)nOut());
                 output.Add(ND("unary2", [Bind(n.In[0]), Bind(n.Out[0])], PcOfF([(uint)nOut(), 4u + (uint)up.Kind], up.Arg, 0f), ux, uy));
                 break;
@@ -1079,10 +1110,11 @@ internal sealed class VkGraphModel : IDisposable
                 uint m = (uint)a.Shape[^2], k = (uint)a.Shape[^1], nn = (uint)b.Shape[^1];
                 uint batch = (uint)(o.ElementCount / ((long)m * nn));
                 long aBatch = a.ElementCount / ((long)m * k), bBatch = b.ElementCount / ((long)k * nn);
-                if (aBatch != batch || (bBatch != batch && bBatch != 1))
-                    throw new NotSupportedException("Vulkan MatMul: batch broadcast");
+                // one operand shared by every batch (stride 0) or both batched alike
+                if ((aBatch != batch && aBatch != 1) || (bBatch != batch && bBatch != 1))
+                    throw new NotSupportedException("Vulkan MatMul: partial batch broadcast");
                 output.Add(ND("gemm", [Bind(n.In[0]), Bind(n.In[1]), B(-1, CK.F32), Bind(n.Out[0])],
-                    PcOf(m, nn, k, 0u, m * k, bBatch == 1 ? 0u : k * nn, m * nn),
+                    PcOf(m, nn, k, 0u, aBatch == 1 ? 0u : m * k, bBatch == 1 ? 0u : k * nn, m * nn),
                     (nn + 63) / 64, (m + 63) / 64, batch, name: "matmul"));
                 break;
             }

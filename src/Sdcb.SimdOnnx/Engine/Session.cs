@@ -181,7 +181,25 @@ internal sealed unsafe class InferenceSession : IDisposable
                 break;
             }
             case ExecOp.Sqrt: Ops.Sqrt(GetIn(n.In[0]), GetSpan(n.Out[0])); break;
-            case ExecOp.Unary: GenericOps.Unary(GetIn(n.In[0]), GetSpan(n.Out[0]), ((UnaryP)n.P!).Kind, ((UnaryP)n.P!).Arg); break;
+            case ExecOp.Unary:
+            {
+                var p = (UnaryP)n.P!;
+                ReadOnlySpan<float> s = GetIn(n.In[0]);
+                Span<float> d = GetSpan(n.Out[0]);
+                // the vectorised math kernels cover Exp .. Pow; the integer / logic kinds (Trunc, Not, Bool, ...) are scalar
+                if (p.Kind <= UnaryKind.Pow) { fixed (float* sp = s, dp = d) MathOps.Unary(sp, dp, d.Length, p.Kind, p.Arg); }
+                else GenericOps.Unary(s, d, p.Kind, p.Arg);
+                break;
+            }
+            case ExecOp.Reduce:
+            {
+                var p = (ReduceP)n.P!;
+                (long outer, long r, long inner) = p.Split(values[n.In[0]]);
+                ReadOnlySpan<float> s = GetIn(n.In[0]);
+                Span<float> d = GetSpan(n.Out[0]);
+                fixed (float* sp = s, dp = d) MathOps.Reduce(sp, dp, outer, r, inner, p.Kind);
+                break;
+            }
             case ExecOp.Where:
                 GenericOps.Where(GetIn(n.In[0]), PhysAligned(n.In[0], n.Out[0]), GetIn(n.In[1]), PhysAligned(n.In[1], n.Out[0]),
                     GetIn(n.In[2]), PhysAligned(n.In[2], n.Out[0]), GetSpan(n.Out[0]), values[n.Out[0]].PhysShape);

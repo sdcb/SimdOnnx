@@ -170,7 +170,12 @@ kernel void unary2(device const half* x [[buffer(0)]],
         else if (k == 7u) r = rint(v);
         else if (k == 8u) r = sign(v);
         else if (k == 9u) r = sqrt(v);
-        else if (k == 10u) r = p.a == 2.0f ? v * v : pow(v, p.a);
+        else if (k == 10u)
+        {
+            float m = precise::pow(fabs(v), p.a);
+            bool integral = p.a == floor(p.a), odd = integral && fmod(fabs(p.a), 2.0f) == 1.0f;
+            r = v < 0.0f ? (integral ? (odd ? -m : m) : NAN) : (v == 0.0f && p.a == 0.0f ? 1.0f : m);
+        }
         else if (k == 11u) r = trunc(v);
         else if (k == 12u) r = v == 0.0f ? 1.0f : 0.0f;
         else if (k == 13u) r = v != 0.0f ? 1.0f : 0.0f;

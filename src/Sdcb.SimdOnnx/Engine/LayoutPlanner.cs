@@ -273,6 +273,23 @@ internal sealed class LayoutPlanner
                 or ExecOp.HardSwish or ExecOp.Swish or ExecOp.LeakyRelu or ExecOp.Tanh or ExecOp.Clip or ExecOp.Unary:
                 SetOut(n, L(n.In[0]));
                 break;
+            case ExecOp.Reduce:
+            {
+                // any storage order whose non-unit dims of the reduced run are adjacent (then the kernels see
+                // [outer, r, inner]); the keepdims output keeps the input's order
+                int x = n.In[0];
+                var rp = (ReduceP)n.P!;
+                int[] lx = L(x), ps = _values[x].PhysShape;
+                int lo = int.MaxValue, hi = -1;
+                for (int i = 0; i < lx.Length; i++)
+                    if (lx[i] >= rp.Axis && lx[i] < rp.Axis + rp.Count && ps[i] != 1) { lo = Math.Min(lo, i); hi = Math.Max(hi, i); }
+                bool ok = true;
+                for (int i = lo; i <= hi && hi >= 0; i++)
+                    if (ps[i] != 1 && (lx[i] < rp.Axis || lx[i] >= rp.Axis + rp.Count)) ok = false;
+                if (!ok) { Need(n, 0, Layout.Identity(lx.Length)); lx = L(n.In[0]); }
+                SetOut(n, lx);
+                break;
+            }
             case ExecOp.Slice:
             {
                 int[] lx = L(n.In[0]);

@@ -33,7 +33,13 @@ void main()
         else if (k == 7u) r = roundEven(v);
         else if (k == 8u) r = sign(v);
         else if (k == 9u) r = sqrt(v);
-        else if (k == 10u) r = p.a == 2.0 ? v * v : pow(v, p.a);
+        else if (k == 10u)
+        {
+            // pow(x, a): a negative base keeps its sign for odd integer exponents, NaN for fractional ones
+            float m = pow(abs(v), p.a);
+            bool integral = p.a == floor(p.a), odd = integral && mod(abs(p.a), 2.0) == 1.0;
+            r = v < 0.0 ? (integral ? (odd ? -m : m) : uintBitsToFloat(0x7fc00000u)) : (v == 0.0 && p.a == 0.0 ? 1.0 : m);
+        }
         else if (k == 11u) r = trunc(v);
         else if (k == 12u) r = v == 0.0 ? 1.0 : 0.0;
         else if (k == 13u) r = v != 0.0 ? 1.0 : 0.0;
