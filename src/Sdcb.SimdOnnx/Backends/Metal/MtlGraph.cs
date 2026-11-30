@@ -168,10 +168,11 @@ internal sealed class MtlGraphModel : IDisposable
     internal readonly MtlBuffer Dummy;        // 64B zero buffer for unused bindings
     internal readonly MtlDispatch[] Dispatches;
     internal readonly ulong ConstBytes;
-    /// <summary>Activations + weights stored as float16 (fp32 math in every shader).</summary>
-    internal const bool F16 = true;
+    /// <summary>Activations + weights stored as float16 (fp32 math in every shader); false = the fp32 storage
+    /// variant (the same MSL compiled with half -> float, for plans with <see cref="ExecPlan.ExactStorage"/>).</summary>
+    internal readonly bool F16;
     /// <summary>Bytes per stored activation element.</summary>
-    public int Es => 2;
+    public int Es => F16 ? 2 : 4;
 
     /// <summary>Arena bytes a session needs: the plan's values plus the transient scratch region.</summary>
     internal ulong ArenaBytes => _scratchOff + _scratchBytes;
@@ -190,10 +191,12 @@ internal sealed class MtlGraphModel : IDisposable
     /// <param name="plan">compiled plan to lower.</param>
     /// <param name="constKey">Sharing key for the const store (the source model): graphs of the
     /// same model at other sizes reuse its uploaded weights. Null = private store.</param>
-    internal MtlGraphModel(MtlDevice dev, ExecPlan plan, object? constKey = null)
+    /// <param name="f16">fp16 storage (the default); false compiles the fp32-storage variant.</param>
+    internal MtlGraphModel(MtlDevice dev, ExecPlan plan, object? constKey = null, bool f16 = true)
     {
         _dev = dev;
         _plan = plan;
+        F16 = f16;
         if (!plan.Nhwc) throw new NotSupportedException("Metal backend requires a layout-planned (NHWC) plan.");
 
         // ---- consts: per-consumer packing ----
@@ -245,8 +248,9 @@ internal sealed class MtlGraphModel : IDisposable
                 throw new NotSupportedException($"Metal: const '{cv.Name}' with non-identity layout");
         }
         var items = need.Select(x => (plan.Values[x.v].Floats!, x.k.Id, plan.Values[x.v].Shape)).ToArray();
-        _store = MtlConstStore.Acquire(dev, constKey);
-        var placed = _store.Place(items, miss => GpuPack.Build(plan, miss.Select(i => need[i]).ToList(), true));
+        // fp16 and fp32 graphs of one model keep separate stores (the packed bytes differ)
+        _store = MtlConstStore.Acquire(dev, constKey is null || f16 ? constKey : (constKey, "f32"));
+        var placed = _store.Place(items, miss => GpuPack.Build(plan, miss.Select(i => need[i]).ToList(), f16));
         for (int i = 0; i < need.Count; i++) _constOff[need[i]] = placed[i];
         Consts = _store.Primary;
         Dummy = _store.Dummy;
@@ -853,21 +857,19 @@ internal sealed class MtlGraphModel : IDisposable
             {
                 // SliceP.Axes are physical after the layout pass
                 var p = (SliceP)n.P!;
-                int[] is4 = Pad4(shapeIn(0)), os4 = Pad4(shapeOut());
-                int[] ostr = Strides(os4), istr = Strides(is4);
-                uint[] st = [0, 0, 0, 0], sp = [1, 1, 1, 1];
-                int shift = 4 - shapeIn(0).Length;
+                int[] is6 = Pad6(shapeIn(0)), os6 = Pad6(shapeOut());
+                int[] ostr = Strides6(os6), istr = Strides6(is6);
+                uint[] pc = new uint[24];
+                pc[0] = (uint)nOut();
+                for (int k = 0; k < 5; k++) pc[1 + k] = (uint)ostr[k];
+                for (int k = 0; k < 6; k++) { pc[12 + k] = 1; pc[18 + k] = (uint)istr[k]; }
+                int shift = 6 - shapeIn(0).Length;
                 for (int i = 0; i < p.Axes.Length; i++)
                 {
-                    st[p.Axes[i] + shift] = (uint)p.Starts[i];
-                    sp[p.Axes[i] + shift] = (uint)p.Steps[i];
+                    pc[6 + p.Axes[i] + shift] = (uint)p.Starts[i];
+                    pc[12 + p.Axes[i] + shift] = (uint)p.Steps[i];
                 }
-                yield return ND("slice", [Bind(n.In[0]), Bind(n.Out[0])],
-                    PcOf(U(nOut(), ostr[0], ostr[1], ostr[2],
-                        (int)st[0], (int)st[1], (int)st[2], (int)st[3],
-                        (int)sp[0], (int)sp[1], (int)sp[2], (int)sp[3],
-                        istr[0], istr[1], istr[2], istr[3])),
-                    G((uint)nOut()));
+                yield return ND("slice", [Bind(n.In[0]), Bind(n.Out[0])], PcOf(pc), G((uint)nOut()));
                 break;
             }
 
@@ -1007,7 +1009,7 @@ internal sealed class MtlGraphModel : IDisposable
     public MtlDispatch Dispatch(ExecNode n, string shader, MtlBind[] binds, byte[] pc, uint gx, uint gy = 1, uint gz = 1,
         Assembly? owner = null) => new()
     {
-        Pipe = _dev.Pipe(shader, owner),
+        Pipe = _dev.Pipe(shader, owner, f32: !F16),
         Pc = pc, Binds = binds, Gx = gx, Gy = gy, Gz = gz,
         Name = $"{shader}({n.Name})",
     };
@@ -1023,6 +1025,22 @@ internal sealed class MtlGraphModel : IDisposable
         CValue cv = _plan.Values[v];
         if (cv.Shape.Length != 4 || !Engine.Layout.Equivalent(cv.Shape, cv.Layout ?? Engine.Layout.Identity(4), Engine.Layout.Nhwc))
             throw new NotSupportedException($"Metal: '{cv.Name}' expected NHWC storage, got {Engine.Layout.Str(cv.Layout)}");
+    }
+
+    /// <summary>Right-aligned rank-6 shape (leading 1s), for the rank &lt;= 6 kernels (slice).</summary>
+    private static int[] Pad6(int[] s)
+    {
+        if (s.Length > 6) throw new NotSupportedException($"Metal: rank {s.Length} > 6");
+        int[] r = [1, 1, 1, 1, 1, 1];
+        s.CopyTo(r, 6 - s.Length);
+        return r;
+    }
+
+    private static int[] Strides6(int[] shape6)
+    {
+        int[] s = new int[6]; s[5] = 1;
+        for (int i = 4; i >= 0; i--) s[i] = s[i + 1] * shape6[i + 1];
+        return s;
     }
 
     // pad a shape to rank 4 with leading 1s

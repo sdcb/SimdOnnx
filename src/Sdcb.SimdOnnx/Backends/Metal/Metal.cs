@@ -78,14 +78,14 @@ internal sealed class MtlDevice : IDisposable
 
     /// <summary>Pipeline for a kernel in the embedded shader library of <paramref name="owner"/>
     /// (null = the core), compiled once and cached per device.</summary>
-    internal MtlPipeline Pipe(string name, System.Reflection.Assembly? owner = null)
+    internal MtlPipeline Pipe(string name, System.Reflection.Assembly? owner = null, bool f32 = false)
     {
-        string key = owner is null ? name : owner.GetName().Name + "/" + name;
+        string key = (owner is null ? name : owner.GetName().Name + "/" + name) + (f32 ? "#f32" : "");
         lock (_pipes)
         {
             if (!_pipes.TryGetValue(key, out MtlPipeline? p))
             {
-                p = NewPipeline(owner is null ? ShaderLibrary() : ExtensionLibrary(owner), name);
+                p = NewPipeline(owner is null ? ShaderLibrary(f32) : ExtensionLibrary(owner, f32), name);
                 // every kernel is dispatched at 256 threads/threadgroup
                 if (p.MaxTotalThreadsPerThreadgroup < 256)
                 {
@@ -99,7 +99,17 @@ internal sealed class MtlDevice : IDisposable
         }
     }
 
-    private readonly Dictionary<System.Reflection.Assembly, MtlLibrary> _extLibs = new();
+    private readonly Dictionary<(System.Reflection.Assembly, bool), MtlLibrary> _extLibs = new();
+    private MtlLibrary? _lib32;
+
+    /// <summary>
+    /// The fp32-storage variant of the shader source: every kernel is written against half storage with fp32
+    /// math, so redefining the storage types after metal_stdlib (whose include guard keeps later includes out)
+    /// turns each one into its fp32-storage twin. Plans with exact (integer / grid) values run on it.
+    /// </summary>
+    private static string F32Storage(string src) =>
+        "#include <metal_stdlib>\n#define half float\n#define half2 float2\n#define half3 float3\n#define half4 float4\n"
+        + "#define simdgroup_half8x8 simdgroup_float8x8\n" + src;
 
     private static string EmbeddedMsl(System.Reflection.Assembly asm, Func<string, bool>? filter = null)
     {
@@ -118,22 +128,22 @@ internal sealed class MtlDevice : IDisposable
     }
 
     /// <summary>An extension's MSL compiled on top of the core's common.metal helpers.</summary>
-    private MtlLibrary ExtensionLibrary(System.Reflection.Assembly owner)
+    private MtlLibrary ExtensionLibrary(System.Reflection.Assembly owner, bool f32 = false)
     {
-        if (_extLibs.TryGetValue(owner, out MtlLibrary? lib)) return lib;
+        if (_extLibs.TryGetValue((owner, f32), out MtlLibrary? lib)) return lib;
         string common = EmbeddedMsl(typeof(MtlDevice).Assembly, n => n.EndsWith(".common.metal", StringComparison.Ordinal));
         string src = EmbeddedMsl(owner);
         if (src.Length == 0) throw new FileNotFoundException($"Metal: no embedded .metal shaders in {owner.GetName().Name}");
-        return _extLibs[owner] = NewLibrary(common + src);
+        return _extLibs[(owner, f32)] = NewLibrary(f32 ? F32Storage(common + src) : common + src);
     }
 
-    private MtlLibrary ShaderLibrary()
+    private MtlLibrary ShaderLibrary(bool f32 = false)
     {
-        if (_lib is not null) return _lib;
+        if (f32 ? _lib32 is not null : _lib is not null) return f32 ? _lib32! : _lib!;
         string src = EmbeddedMsl(typeof(MtlDevice).Assembly);
         if (src.Length == 0)
             throw new FileNotFoundException("Metal: no embedded .metal shaders");
-        return _lib = NewLibrary(src);
+        return f32 ? _lib32 = NewLibrary(F32Storage(src)) : _lib = NewLibrary(src);
     }
 
     public MtlBuffer NewBuffer(nuint bytes)
@@ -251,6 +261,7 @@ internal sealed class MtlDevice : IDisposable
             _pipes.Clear();
         }
         _lib?.Dispose();
+        _lib32?.Dispose();
         foreach (MtlLibrary l in _extLibs.Values) l.Dispose();
         ObjC.Release(_queue);
         ObjC.Release(H);

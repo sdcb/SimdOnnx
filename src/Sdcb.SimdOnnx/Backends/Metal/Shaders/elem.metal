@@ -325,12 +325,13 @@ kernel void s2d(device const half* x [[buffer(0)]],
     o[gid] = x[((n * p.ih + y * p.b + sub / p.b) * p.iw + xo * p.b + sub % p.b) * ic + ch];
 }
 
-// ---- slice: rank<=4 strided slice ----
+// ---- slice: rank<=6 strided slice, dst[k0..k5] = src[sum (start_k + k*step_k) * inStride_k] (as Vulkan) ----
 struct PcSlice {
-    uint n, os0, os1, os2;
-    uint st0, st1, st2, st3;
-    uint sp0, sp1, sp2, sp3;
-    uint is0, is1, is2, is3;
+    uint n;
+    uint os[5];      // out strides of dims 0..4 (dim 5 stride = 1)
+    uint st[6];      // start per out dim
+    uint sp[6];      // step per out dim
+    uint is[6];      // in strides
 };
 kernel void slice(device const half* x [[buffer(0)]],
                   device half* o [[buffer(1)]],
@@ -338,11 +339,15 @@ kernel void slice(device const half* x [[buffer(0)]],
                   uint gid [[thread_position_in_grid]])
 {
     if (gid >= p.n) return;
-    uint d0 = gid / p.os0, r0 = gid % p.os0;
-    uint d1 = r0 / p.os1, r1 = r0 % p.os1;
-    uint d2 = r1 / p.os2, d3 = r1 % p.os2;
-    o[gid] = x[(p.st0 + d0 * p.sp0) * p.is0 + (p.st1 + d1 * p.sp1) * p.is1
-             + (p.st2 + d2 * p.sp2) * p.is2 + (p.st3 + d3 * p.sp3) * p.is3];
+    uint r = gid, src = 0u;
+    for (int k = 0; k < 5; k++)
+    {
+        uint dk = r / p.os[k];
+        r -= dk * p.os[k];
+        src += (p.st[k] + dk * p.sp[k]) * p.is[k];
+    }
+    src += (p.st[5] + r * p.sp[5]) * p.is[5];
+    o[gid] = x[src];
 }
 
 // ---- concat_ax: copy one input into dst at axis offset ----

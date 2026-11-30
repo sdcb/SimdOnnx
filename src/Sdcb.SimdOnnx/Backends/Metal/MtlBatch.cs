@@ -140,7 +140,7 @@ internal sealed unsafe class MtlBatch : IDisposable
         MtlBuffer arena = _arena.Ensure(_total);
         byte* basePtr = (byte*)arena.Contents;
         foreach (Unit u in _units)
-            MtlInferenceSession.ToStorage(_in.AsSpan(u.InAt, u.InLen), basePtr + u.Base + u.InOff);
+            MtlInferenceSession.ToStorage(_in.AsSpan(u.InAt, u.InLen), basePtr + u.Base + u.InOff, u.G.Es);
         using var pool = AutoReleasePool.Create();
         for (int w = 0; w < _waveStart.Count; w++)
         {
@@ -191,7 +191,7 @@ internal sealed unsafe class MtlBatch : IDisposable
         byte* basePtr = (byte*)_arena.Ensure(_total).Contents;
         int s0 = _waveStart[wave], s1 = wave + 1 < _waveStart.Count ? _waveStart[wave + 1] : _units.Count;
         for (int i = s0; i < s1; i++)
-            MtlInferenceSession.FromStorage(basePtr + _units[i].Base + _units[i].OutOff, _out.AsSpan(_units[i].OutAt, _units[i].OutLen));
+            MtlInferenceSession.FromStorage(basePtr + _units[i].Base + _units[i].OutOff, _out.AsSpan(_units[i].OutAt, _units[i].OutLen), _units[i].G.Es);
     }
 
     /// <summary>Waits for every submitted wave (outputs of unwaited waves are read too).</summary>

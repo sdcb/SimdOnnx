@@ -98,23 +98,25 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     internal ulong InputBytes => (ulong)_inFloats * (ulong)Es;
     internal ulong OutputBytes => (ulong)_outFloats * (ulong)Es;
 
-    /// <summary>Host float -> stored elements (fp16 narrowing).</summary>
-    internal static void ToStorage(ReadOnlySpan<float> src, void* dst)
+    /// <summary>Host float -> stored elements (fp16 narrowing; <paramref name="es"/> = 4 is a plain copy).</summary>
+    internal static void ToStorage(ReadOnlySpan<float> src, void* dst, int es)
     {
+        if (es == 4) { src.CopyTo(new Span<float>(dst, src.Length)); return; }
         var d = new Span<Half>(dst, src.Length);
         for (int i = 0; i < src.Length; i++) d[i] = (Half)src[i];
     }
 
-    /// <summary>Stored elements -> host float (fp16 widening).</summary>
-    internal static void FromStorage(void* src, Span<float> dst)
+    /// <summary>Stored elements -> host float (fp16 widening; <paramref name="es"/> = 4 is a plain copy).</summary>
+    internal static void FromStorage(void* src, Span<float> dst, int es)
     {
+        if (es == 4) { new ReadOnlySpan<float>(src, dst.Length).CopyTo(dst); return; }
         var sp = new ReadOnlySpan<Half>(src, dst.Length);
         for (int i = 0; i < dst.Length; i++) dst[i] = (float)sp[i];
     }
 
     /// <summary>Downloads dst.Length stored elements at byte offset <paramref name="off"/>.</summary>
     internal void DownloadElems(MtlBuffer buf, ulong off, Span<float> dst)
-        => FromStorage((byte*)buf.Contents + off, dst);
+        => FromStorage((byte*)buf.Contents + off, dst, Es);
 
     /// <summary>Record one dispatch on an open encoder.</summary>
     internal static void RecordOne(MtlEncoder enc, MtlGraphModel g,
@@ -249,7 +251,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
 
     /// <summary>Debug: read the whole arena (ArenaFloats floats) into dst.</summary>
     internal void DebugArena(Span<float> dst)
-        => FromStorage(Arena.Contents.ToPointer(), dst.Slice(0, _plan.ArenaFloats));
+        => FromStorage(Arena.Contents.ToPointer(), dst.Slice(0, _plan.ArenaFloats), Es);
 
     /// <summary>Debug: graph consts buffer + the session's arena buffer.</summary>
     internal (MtlBuffer consts, MtlBuffer arena) DebugBuffers => (_graph.Consts, Arena);
@@ -259,12 +261,12 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     {
         CValue v = _plan.Values[valueId];
         FromStorage((byte*)Arena.Contents + (ulong)_plan.BufOffset[v.Buf] * (ulong)Es,
-            dst.AsSpan(0, checked((int)v.ElementCount)));
+            dst.AsSpan(0, checked((int)v.ElementCount)), Es);
     }
 
     /// <summary>Debug/test: copy host input into the arena's input region.</summary>
     internal void DebugUploadInput()
-        => ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)Arena.Contents + _inOff);
+        => ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)Arena.Contents + _inOff, Es);
 
     /// <summary>Write input into the arena and run all dispatches.</summary>
     public void Run()
@@ -272,7 +274,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         bool prof = EngineProfile.Enabled;
         long t0 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         MtlBuffer arena = Arena;
-        ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)arena.Contents + _inOff);
+        ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)arena.Contents + _inOff, Es);
         long t1 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         using var pool = AutoReleasePool.Create();
         var enc = _dev.BeginCommands();
@@ -282,7 +284,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
         long t2 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         enc.CommitAndWait();
         long t3 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
-        FromStorage((byte*)arena.Contents + _outOff, _outHost.AsSpan(0, _outFloats));
+        FromStorage((byte*)arena.Contents + _outOff, _outHost.AsSpan(0, _outFloats), Es);
         if (prof)
         {
             EngineProfile.AddOp("MtlToStorage", t1 - t0);

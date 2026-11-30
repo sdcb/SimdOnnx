@@ -12,7 +12,7 @@ namespace Sdcb.SimdOnnx.Backends.Metal;
 /// </summary>
 internal sealed unsafe class MtlImageSession : IDisposable
 {
-    private const int Es = 2;              // fp16 storage
+    private int Es => _g?.Es ?? 2;         // bytes per stored element (fp16, or fp32 for exact plans)
     private readonly MetalBackend _be;
     private readonly MtlDevice _dev;
     private readonly OnnxModel _model;
@@ -53,7 +53,7 @@ internal sealed unsafe class MtlImageSession : IDisposable
     private ulong Off(int value)
     {
         ExecPlan p = _g!.Plan;
-        return (ulong)p.BufOffset[p.Values[value].Buf] * Es;
+        return (ulong)p.BufOffset[p.Values[value].Buf] * (ulong)Es;
     }
 
     private void Bind(int ih, int iw, PixelFormat fmt)
@@ -99,7 +99,7 @@ internal sealed unsafe class MtlImageSession : IDisposable
         ExecPlan plan = g.Plan;
         uint h = (uint)_h, w = (uint)_w, bpp = (uint)Bpp, swap = _opt.Swap(_fmt);
 
-        enc.SetPipeline(_dev.Pipe("img2nhwc"));
+        enc.SetPipeline(_dev.Pipe("img2nhwc", f32: _g!.Es == 4));
         enc.SetBuffer(_src!, 0, 0);
         enc.SetBuffer(_arena!, Off(plan.InputValue), 1);
         enc.SetBuffer(_lut, 0, 2);
@@ -111,7 +111,7 @@ internal sealed unsafe class MtlImageSession : IDisposable
             MtlInferenceSession.RecordOne(enc, g, d, _arena!);
 
         uint nwords = bpp == 4 ? (uint)_ih * (uint)_iw : ((uint)_ih * (uint)_iw * 3u + 3u) / 4u;
-        enc.SetPipeline(_dev.Pipe("nhwc2img"));
+        enc.SetPipeline(_dev.Pipe("nhwc2img", f32: _g!.Es == 4));
         enc.SetBuffer(_arena!, Off(plan.OutputValue), 0);
         enc.SetBuffer(_dst!, 0, 1);
         enc.SetBuffer(_src!, 0, 2);

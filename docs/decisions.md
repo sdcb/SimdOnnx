@@ -307,12 +307,20 @@ no pinned input shapes. What the engine does so they run (sdcb/SimdOnnx#10):
   are views. float32 is exact for integers up to 2^24, which covers every index, count and position of the
   models in scope. `CValue.DType` keeps the ONNX type along the way. fp16 storage is exact only up to 2048, so
   a plan with a runtime integer activation (`ExecPlan.RuntimeIntegers`, bool excluded) gets **fp32 storage on
-  Vulkan**; **Metal is fp16-only and refuses such a plan** (consumers fall back to the CPU) until it gets an
-  fp32 storage variant. Revisit when a model needs exact integers above 2^24, or Metal grows fp32 storage.
+  Vulkan and Metal**. Revisit when a model needs exact integers above 2^24.
 - **Precision-sensitive values** other than integers (GridSample grids: fp16 quantizes a coordinate to
   ~0.12 px) set `CValue.Exact` where they are emitted; `ExecPlan.ExactStorage` (any exact or integer
-  activation) makes Vulkan compile the whole graph with fp32 storage — one flag per graph, not per buffer,
-  because every Vulkan shader reads one storage type. Metal still runs exact-but-not-integer plans in fp16.
+  activation) makes Vulkan and Metal compile the whole graph with fp32 storage — one flag per graph, not per
+  buffer, because every shader reads one storage type. `CompileOptions.ExactStorage` forces it for models whose
+  activations do not survive fp16 at all (PP-OCRv4 seal detection: a neck in the thousands before a thresholded
+  map, 0.51 max error in fp16, 9e-5 in fp32). The whole-graph switch costs bandwidth and the fp16-only fast
+  paths (UVDoc 712x488 on an RTX 3080 Ti: 6.5 ms fp16, 18.6 ms fp32, PSNR 47 → 125 dB against ONNX Runtime);
+  per-buffer precision is the refinement if that ever matters.
+- **Metal's fp32 storage is the same MSL compiled twice.** Every Metal kernel is written as half storage with
+  fp32 math (like the Vulkan `*_h` shaders), so the fp32 library prepends `#define half float` (and `half2..4`,
+  `simdgroup_half8x8`) after `metal_stdlib`, whose include guard keeps the later includes out. Graphs record
+  the variant (`MtlGraphModel.F16`), pipelines are cached per variant, and fp16 / fp32 graphs of one model keep
+  separate const stores. No second set of sources to keep in sync.
 - **Several graph outputs.** Every output is a plan output (`ExecPlan.OutputValues`, `GetOutput(i)` on the
   CPU, Vulkan and Metal sessions). With more than one, their buffers sit back to back in a region of their own
   at the end of the arena, so GPU sessions copy one region; constant outputs and outputs sharing a buffer get

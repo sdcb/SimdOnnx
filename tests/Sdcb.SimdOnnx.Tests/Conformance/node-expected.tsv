@@ -212,10 +212,10 @@ test_attention_4d_with_qk_matmul_softcap_expanded	(graph)	pass		pass
 test_attention_4d_with_qk_matmul_softmax	Attention	unsupported	Op 'Attention' not supported (node '').	unsupported	Op 'Attention' not supported (node '').
 test_attention_4d_with_qk_matmul_softmax_expanded	(graph)	pass		pass	
 test_averagepool_1d_default	AveragePool	unsupported	AveragePool '': rank-4 only.	unsupported	AveragePool '': rank-4 only.
-test_averagepool_2d_ceil	AveragePool	unsupported	AveragePool '': ceil_mode.	unsupported	AveragePool '': ceil_mode.
-test_averagepool_2d_ceil_last_window_starts_on_pad	AveragePool	unsupported	AveragePool '': ceil_mode.	unsupported	AveragePool '': ceil_mode.
+test_averagepool_2d_ceil	AveragePool	pass		pass	
+test_averagepool_2d_ceil_last_window_starts_on_pad	AveragePool	pass		pass	
 test_averagepool_2d_default	AveragePool	pass		pass	
-test_averagepool_2d_dilations	AveragePool	unsupported	AveragePool '': ceil_mode.	unsupported	AveragePool '': ceil_mode.
+test_averagepool_2d_dilations	AveragePool	unsupported	AveragePool '': dilations.	unsupported	AveragePool '': dilations.
 test_averagepool_2d_pads	AveragePool	pass		pass	
 test_averagepool_2d_pads_count_include_pad	AveragePool	pass		pass	
 test_averagepool_2d_precomputed_pads	AveragePool	pass		pass	
@@ -807,7 +807,7 @@ test_hardsigmoid_default_expanded_ver18	(graph)	unsupported	Op 'CastLike' not su
 test_hardsigmoid_example	HardSigmoid	pass		pass	
 test_hardsigmoid_example_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_hardsigmoid_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
-test_hardswish	HardSwish	unsupported	Op 'HardSwish' not supported (node '').	unsupported	Op 'HardSwish' not supported (node '').
+test_hardswish	HardSwish	pass		pass	
 test_hardswish_expanded	(graph)	pass		pass	
 test_identity	Identity	pass		pass	
 test_identity_opt	Identity	skip	output dtype 3	skip	output dtype 3
@@ -837,61 +837,61 @@ test_l1normalization_axis_1	LpNormalization	unsupported	Op 'LpNormalization' not
 test_l1normalization_axis_last	LpNormalization	unsupported	Op 'LpNormalization' not supported (node '').	unsupported	Op 'LpNormalization' not supported (node '').
 test_l2normalization_axis_0	LpNormalization	unsupported	Op 'LpNormalization' not supported (node '').	unsupported	Op 'LpNormalization' not supported (node '').
 test_l2normalization_axis_1	LpNormalization	unsupported	Op 'LpNormalization' not supported (node '').	unsupported	Op 'LpNormalization' not supported (node '').
-test_layer_normalization_2d_axis0	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_2d_axis0	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_2d_axis0_expanded	(graph)	pass		pass	
 test_layer_normalization_2d_axis0_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_2d_axis1	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_2d_axis1	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_2d_axis1_expanded	(graph)	pass		pass	
 test_layer_normalization_2d_axis1_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_2d_axis_negative_1	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_2d_axis_negative_1	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_2d_axis_negative_1_expanded	(graph)	pass		pass	
 test_layer_normalization_2d_axis_negative_1_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_2d_axis_negative_2	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_2d_axis_negative_2	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_2d_axis_negative_2_expanded	(graph)	pass		pass	
 test_layer_normalization_2d_axis_negative_2_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_3d_axis0_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_3d_axis0_epsilon	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_3d_axis0_epsilon_expanded	(graph)	pass		pass	
 test_layer_normalization_3d_axis0_epsilon_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_3d_axis1_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_3d_axis1_epsilon	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_3d_axis1_epsilon_expanded	(graph)	pass		pass	
 test_layer_normalization_3d_axis1_epsilon_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_3d_axis2_epsilon	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_3d_axis2_epsilon	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_3d_axis2_epsilon_expanded	(graph)	pass		pass	
 test_layer_normalization_3d_axis2_epsilon_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_3d_axis_negative_1_epsilon	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_3d_axis_negative_1_epsilon	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_3d_axis_negative_1_epsilon_expanded	(graph)	pass		pass	
 test_layer_normalization_3d_axis_negative_1_epsilon_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_3d_axis_negative_2_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_3d_axis_negative_2_epsilon	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	pass		pass	
 test_layer_normalization_3d_axis_negative_2_epsilon_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_3d_axis_negative_3_epsilon	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_3d_axis_negative_3_epsilon	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	pass		pass	
 test_layer_normalization_3d_axis_negative_3_epsilon_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis0	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_4d_axis0	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis0_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis0_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis1	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_4d_axis1	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis1_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis1_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis2	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_4d_axis2	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis2_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis2_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis3	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_4d_axis3	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis3_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis3_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis_negative_1	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_4d_axis_negative_1	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis_negative_1_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_1_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis_negative_2	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_4d_axis_negative_2	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis_negative_2_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_2_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis_negative_3	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_4d_axis_negative_3	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis_negative_3_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_3_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_4d_axis_negative_4	LayerNormalization	unsupported	LayerNorm only over last dim.	unsupported	LayerNorm only over last dim.
+test_layer_normalization_4d_axis_negative_4	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_4d_axis_negative_4_expanded	(graph)	pass		pass	
 test_layer_normalization_4d_axis_negative_4_expanded_ver18	(graph)	pass		pass	
-test_layer_normalization_default_axis	LayerNormalization	unsupported	secondary graph output 'Mean' is not produced	unsupported	secondary graph output 'Mean' is not produced
+test_layer_normalization_default_axis	LayerNormalization	unsupported	LayerNorm '': Mean / InvStdDev outputs.	unsupported	LayerNorm '': Mean / InvStdDev outputs.
 test_layer_normalization_default_axis_expanded	(graph)	pass		pass	
 test_layer_normalization_default_axis_expanded_ver18	(graph)	pass		pass	
 test_leakyrelu	LeakyRelu	pass		pass	
@@ -955,26 +955,26 @@ test_linear_attention_prefill_with_past_expanded	(graph)	unsupported	Op 'Scan' n
 test_log	Log	pass		pass	
 test_log_example	Log	pass		pass	
 test_logsoftmax_axis_0	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_axis_0_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_axis_0_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_axis_0_expanded	(graph)	pass		pass	
+test_logsoftmax_axis_0_expanded_ver18	(graph)	pass		pass	
 test_logsoftmax_axis_1	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_axis_1_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_axis_1_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_axis_1_expanded	(graph)	pass		pass	
+test_logsoftmax_axis_1_expanded_ver18	(graph)	pass		pass	
 test_logsoftmax_axis_2	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_axis_2_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_axis_2_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_axis_2_expanded	(graph)	pass		pass	
+test_logsoftmax_axis_2_expanded_ver18	(graph)	pass		pass	
 test_logsoftmax_default_axis	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_default_axis_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_default_axis_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_default_axis_expanded	(graph)	pass		pass	
+test_logsoftmax_default_axis_expanded_ver18	(graph)	pass		pass	
 test_logsoftmax_example_1	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_example_1_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_example_1_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_example_1_expanded	(graph)	pass		pass	
+test_logsoftmax_example_1_expanded_ver18	(graph)	pass		pass	
 test_logsoftmax_large_number	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_large_number_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_large_number_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_large_number_expanded	(graph)	pass		pass	
+test_logsoftmax_large_number_expanded_ver18	(graph)	pass		pass	
 test_logsoftmax_negative_axis	LogSoftmax	unsupported	Op 'LogSoftmax' not supported (node '').	unsupported	Op 'LogSoftmax' not supported (node '').
-test_logsoftmax_negative_axis_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_logsoftmax_negative_axis_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_logsoftmax_negative_axis_expanded	(graph)	pass		pass	
+test_logsoftmax_negative_axis_expanded_ver18	(graph)	pass		pass	
 test_loop11	Loop	skip	input dtype 9	skip	input dtype 9
 test_loop13_seq	Loop	skip	input dtype 9	skip	input dtype 9
 test_loop16_seq_none	Loop	skip	input dtype 9	skip	input dtype 9
@@ -1016,8 +1016,8 @@ test_max_uint32	Max	skip	output dtype 12	skip	output dtype 12
 test_max_uint64	Max	skip	output dtype 13	skip	output dtype 13
 test_max_uint8	Max	skip	output dtype 2	skip	output dtype 2
 test_maxpool_1d_default	MaxPool	unsupported	MaxPool '': rank-4 only.	unsupported	MaxPool '': rank-4 only.
-test_maxpool_2d_ceil	MaxPool	unsupported	MaxPool '': ceil_mode.	unsupported	MaxPool '': ceil_mode.
-test_maxpool_2d_ceil_output_size_reduce_by_one	MaxPool	unsupported	MaxPool '': ceil_mode.	unsupported	MaxPool '': ceil_mode.
+test_maxpool_2d_ceil	MaxPool	pass		pass	
+test_maxpool_2d_ceil_output_size_reduce_by_one	MaxPool	pass		pass	
 test_maxpool_2d_default	MaxPool	pass		pass	
 test_maxpool_2d_dilations	MaxPool	unsupported	MaxPool '': dilations.	unsupported	MaxPool '': dilations.
 test_maxpool_2d_pads	MaxPool	pass		pass	
@@ -1081,8 +1081,8 @@ test_mul_uint32	Mul	skip	output dtype 12	skip	output dtype 12
 test_mul_uint64	Mul	skip	output dtype 13	skip	output dtype 13
 test_mul_uint8	Mul	skip	output dtype 2	skip	output dtype 2
 test_mvn	MeanVarianceNormalization	unsupported	Op 'MeanVarianceNormalization' not supported (node '').	unsupported	Op 'MeanVarianceNormalization' not supported (node '').
-test_mvn_expanded	(graph)	unsupported	ReduceMean '': axes [0,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,2,3] (rank 4).
-test_mvn_expanded_ver18	(graph)	unsupported	ReduceMean '': axes [0,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,2,3] (rank 4).
+test_mvn_expanded	(graph)	pass		pass	
+test_mvn_expanded_ver18	(graph)	pass		pass	
 test_neg	Neg	pass		pass	
 test_neg_example	Neg	pass		pass	
 test_nesterov_momentum	Momentum	unsupported	Op 'Momentum' not supported (node '').	unsupported	Op 'Momentum' not supported (node '').
@@ -1208,49 +1208,49 @@ test_range_int32_type_negative_delta_expanded	(graph)	skip	output dtype 6	skip	o
 test_reciprocal	Reciprocal	pass		pass	
 test_reciprocal_example	Reciprocal	pass		pass	
 test_reduce_l1_default_axes_keepdims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_default_axes_keepdims_example_expanded	(graph)	pass		pass	
 test_reduce_l1_default_axes_keepdims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_default_axes_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_default_axes_keepdims_random_expanded	(graph)	pass		pass	
 test_reduce_l1_do_not_keepdims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_do_not_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_do_not_keepdims_example_expanded	(graph)	pass		pass	
 test_reduce_l1_do_not_keepdims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_do_not_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_do_not_keepdims_random_expanded	(graph)	pass		pass	
 test_reduce_l1_empty_set	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_empty_set_expanded	(graph)	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
 test_reduce_l1_keep_dims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_keep_dims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_keep_dims_example_expanded	(graph)	pass		pass	
 test_reduce_l1_keep_dims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_keep_dims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_keep_dims_random_expanded	(graph)	pass		pass	
 test_reduce_l1_negative_axes_keep_dims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_negative_axes_keep_dims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_negative_axes_keep_dims_example_expanded	(graph)	pass		pass	
 test_reduce_l1_negative_axes_keep_dims_random	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
-test_reduce_l1_negative_axes_keep_dims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l1_negative_axes_keep_dims_random_expanded	(graph)	pass		pass	
 test_reduce_l2_default_axes_keepdims_example	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_default_axes_keepdims_random	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_default_axes_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_default_axes_keepdims_random_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_do_not_keepdims_example	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_do_not_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_do_not_keepdims_example_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_do_not_keepdims_random	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_do_not_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_do_not_keepdims_random_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_empty_set	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_empty_set_expanded	(graph)	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
 test_reduce_l2_keep_dims_example	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_keep_dims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_keep_dims_example_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_keep_dims_random	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_keep_dims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_keep_dims_random_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_negative_axes_keep_dims_example	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_negative_axes_keep_dims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_negative_axes_keep_dims_example_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_l2_negative_axes_keep_dims_random	ReduceL2	unsupported	Op 'ReduceL2' not supported (node '').	unsupported	Op 'ReduceL2' not supported (node '').
-test_reduce_l2_negative_axes_keep_dims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_l2_negative_axes_keep_dims_random_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_reduce_log_sum_asc_axes	ReduceLogSum	unsupported	Op 'ReduceLogSum' not supported (node '').	unsupported	Op 'ReduceLogSum' not supported (node '').
-test_reduce_log_sum_asc_axes_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_log_sum_asc_axes_expanded	(graph)	pass		pass	
 test_reduce_log_sum_default	ReduceLogSum	unsupported	Op 'ReduceLogSum' not supported (node '').	unsupported	Op 'ReduceLogSum' not supported (node '').
-test_reduce_log_sum_default_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_log_sum_default_expanded	(graph)	pass		pass	
 test_reduce_log_sum_desc_axes	ReduceLogSum	unsupported	Op 'ReduceLogSum' not supported (node '').	unsupported	Op 'ReduceLogSum' not supported (node '').
-test_reduce_log_sum_desc_axes_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_log_sum_desc_axes_expanded	(graph)	pass		pass	
 test_reduce_log_sum_empty_set	ReduceLogSum	unsupported	Op 'ReduceLogSum' not supported (node '').	unsupported	Op 'ReduceLogSum' not supported (node '').
-test_reduce_log_sum_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_log_sum_empty_set_expanded	(graph)	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
 test_reduce_log_sum_exp_default_axes_keepdims_example	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_default_axes_keepdims_example_expanded	(graph)	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_default_axes_keepdims_random	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
@@ -1260,7 +1260,7 @@ test_reduce_log_sum_exp_do_not_keepdims_example_expanded	(graph)	skip	output dty
 test_reduce_log_sum_exp_do_not_keepdims_random	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_do_not_keepdims_random_expanded	(graph)	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_empty_set	ReduceLogSumExp	unsupported	Op 'ReduceLogSumExp' not supported (node '').	unsupported	Op 'ReduceLogSumExp' not supported (node '').
-test_reduce_log_sum_exp_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_log_sum_exp_empty_set_expanded	(graph)	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
 test_reduce_log_sum_exp_keepdims_example	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_keepdims_example_expanded	(graph)	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_keepdims_random	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
@@ -1270,35 +1270,35 @@ test_reduce_log_sum_exp_negative_axes_keepdims_example_expanded	(graph)	skip	out
 test_reduce_log_sum_exp_negative_axes_keepdims_random	ReduceLogSumExp	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_exp_negative_axes_keepdims_random_expanded	(graph)	skip	output dtype 11	skip	output dtype 11
 test_reduce_log_sum_negative_axes	ReduceLogSum	unsupported	Op 'ReduceLogSum' not supported (node '').	unsupported	Op 'ReduceLogSum' not supported (node '').
-test_reduce_log_sum_negative_axes_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_log_sum_negative_axes_expanded	(graph)	pass		pass	
 test_reduce_max_bool_inputs	ReduceMax	skip	output dtype 9	skip	output dtype 9
-test_reduce_max_default_axes_keepdim_example	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_default_axes_keepdims_random	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_do_not_keepdims_example	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_do_not_keepdims_random	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_empty_set	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_keepdims_example	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_keepdims_random	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_negative_axes_keepdims_example	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_max_negative_axes_keepdims_random	ReduceMax	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_reduce_mean_default_axes_keepdims_example	ReduceMean	unsupported	ReduceMean '': axes [] (rank 3).	unsupported	ReduceMean '': axes [] (rank 3).
-test_reduce_mean_default_axes_keepdims_random	ReduceMean	unsupported	ReduceMean '': axes [] (rank 3).	unsupported	ReduceMean '': axes [] (rank 3).
-test_reduce_mean_do_not_keepdims_example	ReduceMean	unsupported	ReduceMean '': axes [1] (rank 3).	unsupported	ReduceMean '': axes [1] (rank 3).
-test_reduce_mean_do_not_keepdims_random	ReduceMean	unsupported	ReduceMean '': axes [1] (rank 3).	unsupported	ReduceMean '': axes [1] (rank 3).
-test_reduce_mean_keepdims_example	ReduceMean	unsupported	ReduceMean '': axes [1] (rank 3).	unsupported	ReduceMean '': axes [1] (rank 3).
-test_reduce_mean_keepdims_random	ReduceMean	unsupported	ReduceMean '': axes [1] (rank 3).	unsupported	ReduceMean '': axes [1] (rank 3).
-test_reduce_mean_negative_axes_keepdims_example	ReduceMean	unsupported	ReduceMean '': axes [-2] (rank 3).	unsupported	ReduceMean '': axes [-2] (rank 3).
-test_reduce_mean_negative_axes_keepdims_random	ReduceMean	unsupported	ReduceMean '': axes [-2] (rank 3).	unsupported	ReduceMean '': axes [-2] (rank 3).
+test_reduce_max_default_axes_keepdim_example	ReduceMax	pass		pass	
+test_reduce_max_default_axes_keepdims_random	ReduceMax	pass		pass	
+test_reduce_max_do_not_keepdims_example	ReduceMax	pass		pass	
+test_reduce_max_do_not_keepdims_random	ReduceMax	pass		pass	
+test_reduce_max_empty_set	ReduceMax	unsupported	ReduceMax '': empty input.	unsupported	ReduceMax '': empty input.
+test_reduce_max_keepdims_example	ReduceMax	pass		pass	
+test_reduce_max_keepdims_random	ReduceMax	pass		pass	
+test_reduce_max_negative_axes_keepdims_example	ReduceMax	pass		pass	
+test_reduce_max_negative_axes_keepdims_random	ReduceMax	pass		pass	
+test_reduce_mean_default_axes_keepdims_example	ReduceMean	pass		pass	
+test_reduce_mean_default_axes_keepdims_random	ReduceMean	pass		pass	
+test_reduce_mean_do_not_keepdims_example	ReduceMean	pass		pass	
+test_reduce_mean_do_not_keepdims_random	ReduceMean	pass		pass	
+test_reduce_mean_keepdims_example	ReduceMean	pass		pass	
+test_reduce_mean_keepdims_random	ReduceMean	pass		pass	
+test_reduce_mean_negative_axes_keepdims_example	ReduceMean	pass		pass	
+test_reduce_mean_negative_axes_keepdims_random	ReduceMean	pass		pass	
 test_reduce_min_bool_inputs	ReduceMin	skip	output dtype 9	skip	output dtype 9
-test_reduce_min_default_axes_keepdims_example	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_default_axes_keepdims_random	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_do_not_keepdims_example	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_do_not_keepdims_random	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_empty_set	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_keepdims_example	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_keepdims_random	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_negative_axes_keepdims_example	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
-test_reduce_min_negative_axes_keepdims_random	ReduceMin	unsupported	Op 'ReduceMin' not supported (node '').	unsupported	Op 'ReduceMin' not supported (node '').
+test_reduce_min_default_axes_keepdims_example	ReduceMin	pass		pass	
+test_reduce_min_default_axes_keepdims_random	ReduceMin	pass		pass	
+test_reduce_min_do_not_keepdims_example	ReduceMin	pass		pass	
+test_reduce_min_do_not_keepdims_random	ReduceMin	pass		pass	
+test_reduce_min_empty_set	ReduceMin	unsupported	ReduceMin '': empty input.	unsupported	ReduceMin '': empty input.
+test_reduce_min_keepdims_example	ReduceMin	pass		pass	
+test_reduce_min_keepdims_random	ReduceMin	pass		pass	
+test_reduce_min_negative_axes_keepdims_example	ReduceMin	pass		pass	
+test_reduce_min_negative_axes_keepdims_random	ReduceMin	pass		pass	
 test_reduce_prod_default_axes_keepdims_example	ReduceProd	unsupported	Op 'ReduceProd' not supported (node '').	unsupported	Op 'ReduceProd' not supported (node '').
 test_reduce_prod_default_axes_keepdims_random	ReduceProd	unsupported	Op 'ReduceProd' not supported (node '').	unsupported	Op 'ReduceProd' not supported (node '').
 test_reduce_prod_do_not_keepdims_example	ReduceProd	unsupported	Op 'ReduceProd' not supported (node '').	unsupported	Op 'ReduceProd' not supported (node '').
@@ -1308,36 +1308,36 @@ test_reduce_prod_keepdims_example	ReduceProd	unsupported	Op 'ReduceProd' not sup
 test_reduce_prod_keepdims_random	ReduceProd	unsupported	Op 'ReduceProd' not supported (node '').	unsupported	Op 'ReduceProd' not supported (node '').
 test_reduce_prod_negative_axes_keepdims_example	ReduceProd	unsupported	Op 'ReduceProd' not supported (node '').	unsupported	Op 'ReduceProd' not supported (node '').
 test_reduce_prod_negative_axes_keepdims_random	ReduceProd	unsupported	Op 'ReduceProd' not supported (node '').	unsupported	Op 'ReduceProd' not supported (node '').
-test_reduce_sum_default_axes_keepdims_example	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_default_axes_keepdims_random	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_do_not_keepdims_example	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_do_not_keepdims_random	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_empty_axes_input_noop	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_empty_axes_input_noop_example	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_empty_set	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_empty_set_non_reduced_axis_zero	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_keepdims_example	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_keepdims_random	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_negative_axes_keepdims_example	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
-test_reduce_sum_negative_axes_keepdims_random	ReduceSum	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_default_axes_keepdims_example	ReduceSum	pass		pass	
+test_reduce_sum_default_axes_keepdims_random	ReduceSum	pass		pass	
+test_reduce_sum_do_not_keepdims_example	ReduceSum	pass		pass	
+test_reduce_sum_do_not_keepdims_random	ReduceSum	pass		pass	
+test_reduce_sum_empty_axes_input_noop	ReduceSum	pass		pass	
+test_reduce_sum_empty_axes_input_noop_example	ReduceSum	pass		pass	
+test_reduce_sum_empty_set	ReduceSum	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
+test_reduce_sum_empty_set_non_reduced_axis_zero	ReduceSum	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
+test_reduce_sum_keepdims_example	ReduceSum	pass		pass	
+test_reduce_sum_keepdims_random	ReduceSum	pass		pass	
+test_reduce_sum_negative_axes_keepdims_example	ReduceSum	pass		pass	
+test_reduce_sum_negative_axes_keepdims_random	ReduceSum	pass		pass	
 test_reduce_sum_square_default_axes_keepdims_example	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_default_axes_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_default_axes_keepdims_example_expanded	(graph)	pass		pass	
 test_reduce_sum_square_default_axes_keepdims_random	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_default_axes_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_default_axes_keepdims_random_expanded	(graph)	pass		pass	
 test_reduce_sum_square_do_not_keepdims_example	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_do_not_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_do_not_keepdims_example_expanded	(graph)	pass		pass	
 test_reduce_sum_square_do_not_keepdims_random	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_do_not_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_do_not_keepdims_random_expanded	(graph)	pass		pass	
 test_reduce_sum_square_empty_set	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_empty_set_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_empty_set_expanded	(graph)	unsupported	ReduceSum '': empty input.	unsupported	ReduceSum '': empty input.
 test_reduce_sum_square_keepdims_example	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_keepdims_example_expanded	(graph)	pass		pass	
 test_reduce_sum_square_keepdims_random	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_keepdims_random_expanded	(graph)	pass		pass	
 test_reduce_sum_square_negative_axes_keepdims_example	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_negative_axes_keepdims_example_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_negative_axes_keepdims_example_expanded	(graph)	pass		pass	
 test_reduce_sum_square_negative_axes_keepdims_random	ReduceSumSquare	unsupported	Op 'ReduceSumSquare' not supported (node '').	unsupported	Op 'ReduceSumSquare' not supported (node '').
-test_reduce_sum_square_negative_axes_keepdims_random_expanded	(graph)	unsupported	Op 'ReduceSum' not supported (node '').	unsupported	Op 'ReduceSum' not supported (node '').
+test_reduce_sum_square_negative_axes_keepdims_random_expanded	(graph)	pass		pass	
 test_reflect_pad	Pad	skip	output dtype 6	skip	output dtype 6
 test_regex_full_match_basic	RegexFullMatch	skip	output dtype 9	skip	output dtype 9
 test_regex_full_match_email_domain	RegexFullMatch	skip	output dtype 9	skip	output dtype 9
@@ -1396,29 +1396,29 @@ test_resize_upsample_sizes_nearest_round_prefer_ceil_asymmetric	Resize	unsupport
 test_reversesequence_batch	ReverseSequence	unsupported	Op 'ReverseSequence' not supported (node '').	unsupported	Op 'ReverseSequence' not supported (node '').
 test_reversesequence_time	ReverseSequence	unsupported	Op 'ReverseSequence' not supported (node '').	unsupported	Op 'ReverseSequence' not supported (node '').
 test_rms_normalization_2d_axis0	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_2d_axis0_expanded	(graph)	unsupported	ReduceMean '': axes [0,1] (rank 2).	unsupported	ReduceMean '': axes [0,1] (rank 2).
+test_rms_normalization_2d_axis0_expanded	(graph)	pass		pass	
 test_rms_normalization_2d_axis1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_2d_axis1_expanded	(graph)	pass		pass	
 test_rms_normalization_2d_axis_negative_1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_2d_axis_negative_1_expanded	(graph)	pass		pass	
 test_rms_normalization_2d_axis_negative_2	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_2d_axis_negative_2_expanded	(graph)	unsupported	ReduceMean '': axes [0,1] (rank 2).	unsupported	ReduceMean '': axes [0,1] (rank 2).
+test_rms_normalization_2d_axis_negative_2_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis0_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis0_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2] (rank 3).	unsupported	ReduceMean '': axes [0,1,2] (rank 3).
+test_rms_normalization_3d_axis0_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis1_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis1_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [1,2] (rank 3).	unsupported	ReduceMean '': axes [1,2] (rank 3).
+test_rms_normalization_3d_axis1_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis2_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_3d_axis2_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis_negative_1_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_3d_axis_negative_1_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis_negative_2_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [1,2] (rank 3).	unsupported	ReduceMean '': axes [1,2] (rank 3).
+test_rms_normalization_3d_axis_negative_2_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_3d_axis_negative_3_epsilon	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2] (rank 3).	unsupported	ReduceMean '': axes [0,1,2] (rank 3).
+test_rms_normalization_3d_axis_negative_3_epsilon_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis0	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis0_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).
+test_rms_normalization_4d_axis0_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis1	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis1_expanded	(graph)	unsupported	ReduceMean '': axes [1,2,3] (rank 4).	unsupported	ReduceMean '': axes [1,2,3] (rank 4).
+test_rms_normalization_4d_axis1_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis2	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_4d_axis2_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis3	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
@@ -1428,9 +1428,9 @@ test_rms_normalization_4d_axis_negative_1_expanded	(graph)	pass		pass
 test_rms_normalization_4d_axis_negative_2	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_4d_axis_negative_2_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis_negative_3	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis_negative_3_expanded	(graph)	unsupported	ReduceMean '': axes [1,2,3] (rank 4).	unsupported	ReduceMean '': axes [1,2,3] (rank 4).
+test_rms_normalization_4d_axis_negative_3_expanded	(graph)	pass		pass	
 test_rms_normalization_4d_axis_negative_4	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
-test_rms_normalization_4d_axis_negative_4_expanded	(graph)	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).	unsupported	ReduceMean '': axes [0,1,2,3] (rank 4).
+test_rms_normalization_4d_axis_negative_4_expanded	(graph)	pass		pass	
 test_rms_normalization_default_axis	RMSNormalization	unsupported	Op 'RMSNormalization' not supported (node '').	unsupported	Op 'RMSNormalization' not supported (node '').
 test_rms_normalization_default_axis_expanded	(graph)	pass		pass	
 test_rnn_seq_length	RNN	unsupported	Op 'RNN' not supported (node '').	unsupported	Op 'RNN' not supported (node '').
@@ -1595,27 +1595,27 @@ test_slice_neg	Slice	pass		pass
 test_slice_neg_steps	Slice	pass		pass	
 test_slice_negative_axes	Slice	pass		pass	
 test_slice_start_out_of_bounds	Slice	pass		pass	
-test_softmax_axis_0	Softmax	unsupported	Softmax '': axis 0 is not the last.	unsupported	Softmax '': axis 0 is not the last.
-test_softmax_axis_0_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_axis_0_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_axis_1	Softmax	unsupported	Softmax '': axis 1 is not the last.	unsupported	Softmax '': axis 1 is not the last.
-test_softmax_axis_1_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_axis_1_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_softmax_axis_0	Softmax	pass		pass	
+test_softmax_axis_0_expanded	(graph)	pass		pass	
+test_softmax_axis_0_expanded_ver18	(graph)	pass		pass	
+test_softmax_axis_1	Softmax	pass		pass	
+test_softmax_axis_1_expanded	(graph)	pass		pass	
+test_softmax_axis_1_expanded_ver18	(graph)	pass		pass	
 test_softmax_axis_2	Softmax	pass		pass	
-test_softmax_axis_2_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_axis_2_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_softmax_axis_2_expanded	(graph)	pass		pass	
+test_softmax_axis_2_expanded_ver18	(graph)	pass		pass	
 test_softmax_default_axis	Softmax	pass		pass	
-test_softmax_default_axis_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_default_axis_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_softmax_default_axis_expanded	(graph)	pass		pass	
+test_softmax_default_axis_expanded_ver18	(graph)	pass		pass	
 test_softmax_example	Softmax	pass		pass	
-test_softmax_example_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_example_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_softmax_example_expanded	(graph)	pass		pass	
+test_softmax_example_expanded_ver18	(graph)	pass		pass	
 test_softmax_large_number	Softmax	pass		pass	
-test_softmax_large_number_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_large_number_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_softmax_large_number_expanded	(graph)	pass		pass	
+test_softmax_large_number_expanded_ver18	(graph)	pass		pass	
 test_softmax_negative_axis	Softmax	pass		pass	
-test_softmax_negative_axis_expanded	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
-test_softmax_negative_axis_expanded_ver18	(graph)	unsupported	Op 'ReduceMax' not supported (node '').	unsupported	Op 'ReduceMax' not supported (node '').
+test_softmax_negative_axis_expanded	(graph)	pass		pass	
+test_softmax_negative_axis_expanded_ver18	(graph)	pass		pass	
 test_softplus	Softplus	pass		pass	
 test_softplus_example	Softplus	pass		pass	
 test_softplus_example_expanded_ver18	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').

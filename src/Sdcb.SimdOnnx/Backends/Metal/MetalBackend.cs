@@ -71,11 +71,10 @@ internal sealed class MetalBackend : IDisposable
         long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
         ExecPlan plan = GraphCompiler.Compile(m, shape, opt);
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        // Metal stores activations as fp16 (exact integers only up to 2048): a plan that carries integers at
-        // runtime (indices, counters) cannot run here yet; consumers fall back to the CPU
-        if (plan.RuntimeIntegers)
-            throw new NotSupportedException("Metal: the graph carries integer tensors at runtime, which fp16 storage cannot hold exactly.");
-        var g = new MtlGraphModel(Dev, plan, constKey: m);
+        // fp16 storage holds integers exactly only up to 2048 and quantizes grid coordinates: a plan with exact
+        // values (runtime integers, GridSample grids, CompileOptions.ExactStorage) runs on the fp32-storage
+        // variant of every kernel, as on Vulkan
+        var g = new MtlGraphModel(Dev, plan, constKey: m, f16: !plan.ExactStorage);
         if (EngineProfile.Enabled)
         {
             EngineProfile.AddOp("MtlCompilePlan", t1 - t0);

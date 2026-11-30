@@ -373,13 +373,13 @@ internal sealed class ExecPlan
     /// <summary>
     /// Some activation carries integers (indices, counters, positions: an integer ONNX type other than bool) at
     /// runtime. They are float32 values, exact up to 2^24; fp16 storage is exact only up to 2048, so GPU backends
-    /// run such a plan with fp32 storage (Vulkan) or refuse it (Metal, fp16 only). See docs/decisions.md.
+    /// run such a plan with fp32 storage (Vulkan and Metal). See docs/decisions.md.
     /// </summary>
     public bool RuntimeIntegers;
     /// <summary>
-    /// Some activation must keep fp32 precision on the GPU (<see cref="CValue.Exact"/>, or a runtime integer):
-    /// Vulkan then compiles the whole graph with fp32 storage. Metal (fp16 only) runs such a plan in fp16 unless
-    /// it carries <see cref="RuntimeIntegers"/>, which it refuses.
+    /// Some activation must keep fp32 precision on the GPU (<see cref="CValue.Exact"/>, or a runtime integer),
+    /// or the caller asked for it (<see cref="CompileOptions.ExactStorage"/>): Vulkan and Metal then compile the
+    /// whole graph with fp32 storage (one flag per graph, not per buffer).
     /// </summary>
     public bool ExactStorage;
     /// <summary>Rank-4 activations stored channels-last (layout pass ran).</summary>
@@ -466,6 +466,12 @@ internal sealed record CompileOptions(bool Nhwc, bool PhysicalIo = false, bool M
     /// peak, e.g. a detector whose input is live while the first layers' outputs peak.
     /// </summary>
     public bool ReleaseInputs { get; init; }
+    /// <summary>
+    /// Compile GPU plans with fp32 activation storage even when no value is marked exact. For models whose
+    /// activations overflow or lose too much in fp16 (large-magnitude necks before a thresholded output, e.g.
+    /// PP-OCRv4 seal detection); costs bandwidth and the fp16-only fast paths. CPU plans are unaffected.
+    /// </summary>
+    public bool ExactStorage { get; init; }
     /// <summary>
     /// Fuse Resize → (Relu) → Add(·, [Relu](skip)) → 1x1 Conv (at most 8 outputs) → (Relu | Sigmoid)
     /// into one op that never stores the full-resolution intermediates (NHWC plans; e.g. U-Net style

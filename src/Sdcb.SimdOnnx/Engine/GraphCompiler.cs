@@ -284,7 +284,8 @@ internal static class GraphCompiler
                 OutputValue = outputValue,
                 OutputValues = outputValues,
                 RuntimeIntegers = nodes.Any(nd => nd.Out.Any(o => values[o].Buf >= 0 && IsIntegerType(values[o].DType))),
-                ExactStorage = nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Buf >= 0 && (values[o].Exact || IsIntegerType(values[o].DType)))),
+                ExactStorage = opt.ExactStorage
+                    || nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Buf >= 0 && (values[o].Exact || IsIntegerType(values[o].DType)))),
                 Nhwc = opt.Nhwc,
                 PhysicalIo = opt.Nhwc && opt.PhysicalIo,
                 Options = opt,
@@ -1865,6 +1866,8 @@ internal static class GraphCompiler
                 "border" => true,
                 var m => throw new NotSupportedException($"GridSample '{n.Name}': padding_mode '{m}'."),
             };
+            // fp16 quantizes a [-1, 1] coordinate to ~0.12 px on a 500 px axis: GPU plans keep the grid in fp32
+            g.Exact = true;
             Emit(ExecOp.GridSample, [Input(0, n), Input(1, n)],
                 ActivationValue(n.Outputs[0], [x.Shape[0], x.Shape[1], g.Shape[1], g.Shape[2]]),
                 new GridSampleP { Nearest = nearest, Border = border, AlignCorners = n.IntAttr("align_corners") != 0 }, n);
