@@ -394,7 +394,7 @@ internal sealed unsafe class VkLoopExec
             _dev.Submit(cmd, _s.Fence);
             _dev.WaitFence(_s.Fence);
             _state.Invalidate(0, 8);
-            trips += (int)_stateMap[1];
+            trips = (int)_stateMap[1];   // the gate's counter is cumulative over the batches
             if (_stateMap[0] == 0f) break;
         }
         // the host side of the finished loop: carried finals and post-loop values, then the exit copies

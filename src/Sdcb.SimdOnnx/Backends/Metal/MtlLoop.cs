@@ -180,7 +180,7 @@ internal sealed unsafe class MtlLoopExec
             EncodeBatch(enc, t0, t1);
             enc.End();
             enc.CommitAndWait();
-            trips += (int)st[1];
+            trips = (int)st[1];   // the gate's counter is cumulative over the batches
             if (st[0] == 0f) break;
         }
         Exit(trips);
