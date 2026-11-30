@@ -353,3 +353,34 @@ with indices computed at run time. These ops follow the float32 convention above
   per input shape cannot hold.
 - Metal kernels exist for fp16 (`_h`) and fp32 (`_f`) data storage; `MtlGraphModel.IndexKernel` picks the build
   matching the graph's storage.
+
+## 2026-11-30 — Loop and If
+
+paddle2onnx exports control flow as graph rather than unrolled chains: SLANet_plus keeps its autoregressive table
+decoder in one `Loop` whose body is 190 nodes, and the body ends with a tiny `If`. The engine runs both
+(sdcb/SimdPaddleOCR#46); SimdPaddleOCR ships raw exports (sdcb/SimdPaddleOCR#51), so the loop has to run as it is.
+
+- **`If` is inlined at load** (`OnnxControlFlow`): branches are side-effect free, so their nodes move into the
+  enclosing graph (branch-local names get a unique prefix) and each output becomes `Where(cond, then, else)`. The
+  trivial branch (an outer value or a constant) costs one select.
+- **`Loop` runs as a body plan plus a committed per-iteration state.** The body is compiled like any other graph into
+  a sub-plan (its inputs: device carried values, loop-invariant outer values, host inputs; outputs: condition,
+  carried values, scans) once per outer shape. The host drives it on the CPU; on the GPU a batch of
+  `LoopP.Batch` iterations is recorded into one command buffer, committed, and the gate state read back, so an early
+  stop costs at most one batch of no-op dispatches. A `loopgate` kernel counts executed iterations and turns the
+  loop off when the body's condition goes false; `loopcopy` commits the carried values and the iteration's scan row
+  only while the loop is alive, so iterations past the end write nothing.
+- **Host values: counters stay on the host.** paddle2onnx keeps the step counter, the write positions and the trip
+  bound as int64 tensors. The compiler folds them over a stand-in (`CValue.Host` + `HostProgram`: the first
+  iteration's value in a body, the bound after a loop) so every shape stays static, and the host re-evaluates them
+  with the real values — per iteration in a loop body, after the loop for values derived from its outputs. A device
+  op that reads one as data gets a host-written buffer (a body input, or an output of the loop node); one that bakes
+  it into the plan (a Slice bound, a Reshape spec) gets a run-time check instead, and the shapes a body derives from
+  such a slice must stay iteration-invariant.
+- **Loop-invariant body nodes move out** and run once before the loop (SLANet's encoder projection).
+- **Data-dependent output lengths:** a graph output whose extent a loop decides is planned for its upper bound and
+  reported as that buffer's prefix (`ExecPlan.OutputDyn`, `GetOutputShape` returns the run's extent). Only ops that
+  compute every index independently along that axis are admitted past such a slice (softmax on another axis,
+  elementwise with broadcast operands).
+- **Carried values keep their initial shape**; a body output that only differs in size-1 dims (`[]` → `[1]`, the
+  scalar flags paddle2onnx produces) is read as a view.

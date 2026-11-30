@@ -1,0 +1,20 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// Loop iteration commit (see docs/decisions.md, "Loop and If"): dst[dOff + i] = src[sOff + i] for i < n, only while
+// the loop is alive (state[0] != 0); with gate = 1 it copies regardless (loop entry / exit copies).
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer S { ET src[]; };
+layout(set = 0, binding = 1) buffer D { ET dst[]; };
+layout(set = 0, binding = 2) readonly buffer St { float state[]; };
+
+layout(push_constant) uniform PC { uint n, sOff, dOff, always; } p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.n) return;
+    if (p.always == 0u && state[0] == 0.0) return;
+    dst[p.dOff + i] = src[p.sOff + i];
+}

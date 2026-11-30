@@ -512,7 +512,7 @@ internal static partial class GraphCompiler
                 Batch = int.TryParse(Env.Flag("LOOP_BATCH"), out int lb) && lb > 0 ? lb : 16,
             };
             foreach (var (hin, hout, hinit) in p.HostCarried)
-                if (br.Host.Proxies.TryGetValue(hout, out ConstTensor? po) && !po.Shape.AsSpan().SequenceEqual(hinit.Shape))
+                if (br.Host.Proxies.TryGetValue(hout, out ConstTensor? po) && po.Count != hinit.Count)
                     throw new NotSupportedException($"Loop '{n.Name}': carried '{hin}' changes shape across iterations.");
 
             // ---- trip bound: the host simulates its side of the condition (counters) ----
@@ -653,9 +653,15 @@ internal static partial class GraphCompiler
                 int id = Out(s.CarriedOut[k]);
                 r.OutIsHost[k] = V(id).Host;
                 if (s.Carried[k].Host) continue;
-                if (!V(id).Shape.AsSpan().SequenceEqual(s.Carried[k].Init.Shape))
-                    throw new NotSupportedException(
-                        $"Loop: carried '{s.Carried[k].Name}' changes shape ([{string.Join(',', s.Carried[k].Init.Shape)}] -> [{string.Join(',', V(id).Shape)}]).");
+                int[] want = s.Carried[k].Init.Shape;
+                if (!V(id).Shape.AsSpan().SequenceEqual(want))
+                {
+                    // the same elements under other size-1 dims ([] -> [1]: paddle2onnx's scalar flags): a view
+                    if (V(id).ElementCount != s.Carried[k].Init.ElementCount)
+                        throw new NotSupportedException(
+                            $"Loop: carried '{s.Carried[k].Name}' changes shape ([{string.Join(',', want)}] -> [{string.Join(',', V(id).Shape)}]).");
+                    if (!V(id).Host) id = ViewAs(id, want, s.CarriedOut[k] + "@carried");
+                }
                 outs.Add(V(id).Host ? HostFeed(id) : id);
             }
             if (s.Carried.Where((c, k) => c.Host && !r.OutIsHost[k]).Any()) return r;   // the caller retries

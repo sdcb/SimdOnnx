@@ -222,7 +222,12 @@ internal sealed class LoopP
     public ConstTensor[] Next(Dictionary<string, ConstTensor> env)
     {
         var r = new ConstTensor[HostCarried.Length];
-        for (int j = 0; j < r.Length; j++) r[j] = env[HostCarried[j].Out];
+        for (int j = 0; j < r.Length; j++)
+        {
+            // carried values keep their initial shape (the body may add or drop size-1 dims)
+            ConstTensor t = env[HostCarried[j].Out], init = HostCarried[j].Init;
+            r[j] = t.Shape.AsSpan().SequenceEqual(init.Shape) ? t : new ConstTensor(init.Shape, t.Data, t.DType);
+        }
         return r;
     }
 

@@ -1,0 +1,18 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// Loop bookkeeping after an iteration's commit: state = [alive, trips]. An executed iteration (alive) counts, and the
+// loop stays alive while the body's condition holds (hasCond = 0: a counted loop, the host decides).
+layout(local_size_x = 1) in;
+
+layout(set = 0, binding = 0) readonly buffer C { ET cond[]; };
+layout(set = 0, binding = 1) buffer St { float state[]; };
+
+layout(push_constant) uniform PC { uint condOff, hasCond; } p;
+
+void main()
+{
+    if (state[0] == 0.0) return;
+    state[1] += 1.0;
+    if (p.hasCond != 0u && float(cond[p.condOff]) == 0.0) state[0] = 0.0;
+}

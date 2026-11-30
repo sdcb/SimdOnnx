@@ -425,6 +425,9 @@ internal sealed partial class MtlGraphModel : IDisposable
 
         switch (n.Op)
         {
+            case ExecOp.Loop:
+                // run by the session between dispatch segments (VkLoop / MtlLoop)
+                yield break;
             case ExecOp.Copy:
                 yield return ND("unary", [Bind(n.In[0]), Bind(n.Out[0])],
                     PcOf((uint)nOut(), 4), G((uint)nOut()));
@@ -622,9 +625,7 @@ internal sealed partial class MtlGraphModel : IDisposable
             case ExecOp.Softmax:
             {
                 CValue x = V[n.In[0]];
-                uint len = (uint)x.Shape[^1];
-                if ((uint)shapeIn(0)[^1] != len) throw new NotSupportedException("Metal Softmax: last axis not innermost");
-                uint rows = (uint)(x.ElementCount / len);
+                (uint rows, uint len) = SoftmaxRows(x);
                 yield return ND("softmax", [Bind(n.In[0]), Bind(n.Out[0])], PcOf(rows, len), (rows + 7) / 8, name: "softmax");
                 break;
             }
@@ -1100,12 +1101,43 @@ internal sealed partial class MtlGraphModel : IDisposable
             if (Interlocked.CompareExchange(ref _refs, r + 1, r) == r) return true;
         }
     }
+    private Dictionary<ExecNode, MtlGraphModel>? _bodies;
+
+    /// <summary>A loop body's graph (same storage precision as this graph), built once per graph.</summary>
+    internal MtlGraphModel BodyGraph(ExecNode node, LoopP p)
+    {
+        _bodies ??= new Dictionary<ExecNode, MtlGraphModel>();
+        if (!_bodies.TryGetValue(node, out MtlGraphModel? g))
+        {
+            g = new MtlGraphModel(_dev, p.Body ?? throw new NotSupportedException("Loop body without a plan."), f16: F16);
+            _bodies[node] = g;
+        }
+        return g;
+    }
+
     public void Release()
     {
-        if (Interlocked.Decrement(ref _refs) == 0) _store.Release();
+        if (Interlocked.Decrement(ref _refs) == 0)
+        {
+            if (_bodies is { } bodies) foreach (MtlGraphModel g in bodies.Values) g.Release();
+            _store.Release();
+        }
     }
 
     /// <summary>The plan this graph was compiled from (arena offsets, I/O values).</summary>
     public ExecPlan Plan => _plan;
     public void Dispose() => Release();
+        /// <summary>Softmax length / row count on the stored layout: the logical last axis (size-1 dims around it are
+        /// free) must be contiguous in storage, i.e. at its physical position every dim after it is 1.</summary>
+        private static (uint rows, uint len) SoftmaxRows(CValue x)
+        {
+            int[] l = x.Layout ?? Engine.Layout.Identity(x.Shape.Length);
+            int[] ps = x.PhysShape;
+            int pos = Array.IndexOf(l, x.Shape.Length - 1);
+            uint len = (uint)ps[pos];
+            for (int d = pos + 1; d < ps.Length; d++)
+                if (ps[d] != 1) throw new NotSupportedException("Softmax: the last axis is not contiguous in storage");
+            return ((uint)(x.ElementCount / len), len);
+        }
+
 }

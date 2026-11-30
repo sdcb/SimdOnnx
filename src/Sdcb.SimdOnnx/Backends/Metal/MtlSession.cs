@@ -27,6 +27,10 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     private readonly long[] _inSub;       // each input's element offset into the staged region
     private readonly long[] _outSub;      // each output's element offset into the output region
     internal int Es => _graph.Es;         // bytes per stored element (2 = fp16)
+    internal MtlDevice Dev => _dev;
+    internal ExecPlan ThePlan => _plan;
+    internal MtlGraphModel Graph => _graph;
+    private List<(int From, int To, MtlLoopExec? Loop)>? _segs;   // plans with loops: segments around the loops
 
     internal MtlInferenceSession(MtlDevice dev, ExecPlan plan, MtlGraphModel graph, MtlArena? pool = null)
     {
@@ -56,6 +60,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
             _ownIn = new float[_inFloats];
             _ownOut = new float[_outFloats];
         }
+        if (plan.Nodes.Any(n => n.Op == ExecOp.Loop)) BuildSegments();
     }
 
     internal MtlBuffer ResolveBuf(MtlBind b) => Resolve(b).buf;
@@ -70,7 +75,7 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
 
     /// <summary>Input tensor shape (e.g. [1,3,H,W]).</summary>
     public int[] InputShape => _plan.Values[_plan.InputValue].Shape;
-    public int[] OutputShape => _plan.Values[_plan.OutputValue].Shape;
+    public int[] OutputShape => GetOutputShape(0);
 
     /// <summary>The writable input window (staged into the arena on <see cref="Run"/>).</summary>
     public Span<float> Input => GetInput(0);
@@ -86,10 +91,18 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     /// <summary>Number of graph outputs.</summary>
     public int OutputCount => _outSub.Length;
     /// <summary>Graph output <paramref name="index"/> (graph order) after <see cref="Run"/>.</summary>
-    public ReadOnlySpan<float> GetOutput(int index) =>
-        _outHost.AsSpan(checked((int)_outSub[index]), checked((int)_plan.Values[_plan.Outputs[index]].ElementCount));
-    /// <summary>Logical shape of graph output <paramref name="index"/>.</summary>
-    public int[] GetOutputShape(int index) => _plan.Values[_plan.Outputs[index]].Shape;
+    public ReadOnlySpan<float> GetOutput(int index)
+    {
+        Span<float> s = _outHost.AsSpan(checked((int)_outSub[index]), checked((int)_plan.Values[_plan.Outputs[index]].ElementCount));
+        if (_plan.OutputDyn is null || _segs is null) return s;
+        long n = 1;
+        foreach (int d in GetOutputShape(index)) n *= d;
+        return s[..checked((int)n)];
+    }
+    /// <summary>Logical shape of graph output <paramref name="index"/> (a loop may decide its extent).</summary>
+    public int[] GetOutputShape(int index) =>
+        _plan.OutputDyn is not null && _segs?.FirstOrDefault(x => x.Loop is not null).Loop is { } le
+            ? le.State.OutputShape(_plan, index) : _plan.Values[_plan.Outputs[index]].Shape;
     /// <summary>Name of graph output <paramref name="index"/>.</summary>
     public string GetOutputName(int index) => _plan.OutputName(index);
 
@@ -268,9 +281,42 @@ internal sealed unsafe class MtlInferenceSession : IDisposable
     internal void DebugUploadInput()
         => ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)Arena.Contents + _inOff, Es);
 
+    private void BuildSegments()
+    {
+        _segs = [];
+        int[] loopNodes = _plan.Nodes.Select((n, i) => (n, i)).Where(x => x.n.Op == ExecOp.Loop).Select(x => x.i).ToArray();
+        int from = 0;
+        foreach (int li in loopNodes)
+        {
+            _segs.Add((from, _graph.NodeRanges[li].start, null));
+            _segs.Add((0, 0, new MtlLoopExec(this, _plan.Nodes[li])));
+            from = _graph.NodeRanges[li].start + _graph.NodeRanges[li].count;
+        }
+        _segs.Add((from, _graph.Dispatches.Length, null));
+    }
+
+    /// <summary>Plans with loops: dispatch segments around the loops, each committed before the next step.</summary>
+    private void RunSegments()
+    {
+        MtlBuffer arena = Arena;
+        ToStorage(_inHost.AsSpan(0, _inFloats), (byte*)arena.Contents + _inOff, Es);
+        using var pool = AutoReleasePool.Create();
+        foreach (var (from, to, loop) in _segs!)
+        {
+            if (loop is not null) { loop.Run(); continue; }
+            if (from >= to) continue;
+            var enc = _dev.BeginCommands();
+            for (int i = from; i < to; i++) RecordOne(enc, _graph, _graph.Dispatches[i], arena);
+            enc.End();
+            enc.CommitAndWait();
+        }
+        FromStorage((byte*)arena.Contents + _outOff, _outHost.AsSpan(0, _outFloats), Es);
+    }
+
     /// <summary>Write input into the arena and run all dispatches.</summary>
     public void Run()
     {
+        if (_segs is not null) { RunSegments(); return; }
         bool prof = EngineProfile.Enabled;
         long t0 = prof ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         MtlBuffer arena = Arena;

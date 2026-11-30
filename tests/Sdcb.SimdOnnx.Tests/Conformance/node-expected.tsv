@@ -812,9 +812,9 @@ test_hardswish_expanded	(graph)	pass		pass
 test_identity	Identity	pass		pass	
 test_identity_opt	Identity	skip	output dtype 3	skip	output dtype 3
 test_identity_sequence	Identity	invalid	Tensor '' has no float-readable data.	invalid	Tensor '' has no float-readable data.
-test_if	If	skip	input dtype 9	skip	input dtype 9
-test_if_opt	If	skip	output dtype 3	skip	output dtype 3
-test_if_seq	If	skip	input dtype 9	skip	input dtype 9
+test_if	Where	skip	input dtype 9	skip	input dtype 9
+test_if_opt	(graph)	skip	output dtype 3	skip	output dtype 3
+test_if_seq	(graph)	skip	input dtype 9	skip	input dtype 9
 test_image_decoder_decode_bmp_rgb	ImageDecoder	skip	output dtype 2	skip	output dtype 2
 test_image_decoder_decode_jpeg2k_rgb	ImageDecoder	skip	output dtype 2	skip	output dtype 2
 test_image_decoder_decode_jpeg_bgr	ImageDecoder	skip	output dtype 2	skip	output dtype 2
@@ -1202,9 +1202,9 @@ test_range_bfloat16_type_positive_delta_expanded	(graph)	skip	output dtype 16	sk
 test_range_float16_type_positive_delta	Range	skip	output dtype 10	skip	output dtype 10
 test_range_float16_type_positive_delta_expanded	(graph)	skip	output dtype 10	skip	output dtype 10
 test_range_float_type_positive_delta	Range	unsupported	Range '': runtime start / limit / delta give a data-dependent length.	unsupported	Range '': runtime start / limit / delta give a data-dependent length.
-test_range_float_type_positive_delta_expanded	(graph)	unsupported	Op 'Loop' not supported (node '').	unsupported	Op 'Loop' not supported (node '').
+test_range_float_type_positive_delta_expanded	(graph)	unsupported	Loop '': the trip count must be a constant.	unsupported	Loop '': the trip count must be a constant.
 test_range_int32_type_negative_delta	Range	unsupported	Range '': runtime start / limit / delta give a data-dependent length.	unsupported	Range '': runtime start / limit / delta give a data-dependent length.
-test_range_int32_type_negative_delta_expanded	(graph)	unsupported	Op 'Loop' not supported (node '').	unsupported	Op 'Loop' not supported (node '').
+test_range_int32_type_negative_delta_expanded	(graph)	unsupported	Loop '': the trip count must be a constant.	unsupported	Loop '': the trip count must be a constant.
 test_reciprocal	Reciprocal	pass		pass	
 test_reciprocal_example	Reciprocal	pass		pass	
 test_reduce_l1_default_axes_keepdims_example	ReduceL1	unsupported	Op 'ReduceL1' not supported (node '').	unsupported	Op 'ReduceL1' not supported (node '').
