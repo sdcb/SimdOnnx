@@ -37,13 +37,15 @@ internal enum ExecOp
     Clip,            // clamp(x, min, max) (ClipP)
     DepthToSpace,    // NCHW [N, C*b*b, H, W] -> [N, C, H*b, W*b] (DepthToSpaceP)
     SpaceToDepth,    // NCHW [N, C, H*b, W*b] -> [N, C*b*b, H, W] (DepthToSpaceP: the inverse channel order)
+    Unary,           // plain elementwise math y = f(x) (UnaryP: exp / log / floor / neg / abs / pow c / ...)
+    Reduce,          // sum / mean / max / min over one contiguous logical axis run, keepdims (ReduceP)
 }
 
 internal enum ActivationKind { None, Relu, Sigmoid, Gelu, HardSwish, Swish }
 
 internal enum PadMode { Constant, Reflect }
 
-internal enum EwOp { Add, Sub, Mul, Div }
+internal enum EwOp { Add, Sub, Mul, Div, Min, Max }
 
 // ---- per-op parameter records (resolved at compile time) ----
 
@@ -171,6 +173,43 @@ internal sealed class AttentionP
     public required int[] FixIndex;
     /// <summary>Output logical->physical layout chosen at fusion (its consumer's transpose dissolves).</summary>
     public int[]? OutLayout;
+}
+
+/// <summary>Elementwise math of <see cref="ExecOp.Unary"/> (the GPU shaders' mode numbers follow this order).</summary>
+internal enum UnaryKind { Exp, Log, Floor, Ceil, Neg, Abs, Reciprocal, Round, Sign, Sqrt, Pow }
+
+internal sealed class UnaryP
+{
+    public UnaryKind Kind;
+    /// <summary><see cref="UnaryKind.Pow"/>: the constant exponent.</summary>
+    public float Arg;
+}
+
+internal enum ReduceKind { Sum, Mean, Max, Min }
+
+/// <summary>
+/// Reduction over logical axes [Axis, Axis + Count) with keepdims (the output has the input's rank, those dims 1).
+/// The layout pass keeps the run contiguous in storage; kernels see it as [outer, R, inner] of the storage shape
+/// (<see cref="ReduceP.Split"/>).
+/// </summary>
+internal sealed class ReduceP
+{
+    public ReduceKind Kind;
+    public int Axis, Count;
+
+    /// <summary>(outer, reduced, inner) element counts of <paramref name="x"/>'s storage for this run.</summary>
+    public (long outer, long r, long inner) Split(CValue x)
+    {
+        int[] l = x.Layout ?? Engine.Layout.Identity(x.Shape.Length), ps = x.PhysShape;
+        int lo = int.MaxValue, hi = -1;
+        for (int i = 0; i < l.Length; i++)
+            if (l[i] >= Axis && l[i] < Axis + Count && ps[i] != 1) { lo = Math.Min(lo, i); hi = Math.Max(hi, i); }
+        long outer = 1, r = 1, inner = 1;
+        if (hi < 0) { foreach (int d in ps) outer *= d; return (outer, 1, 1); }
+        for (int i = 0; i < ps.Length; i++)
+            if (i < lo) outer *= ps[i]; else if (i <= hi) r *= ps[i]; else inner *= ps[i];
+        return (outer, r, inner);
+    }
 }
 
 internal sealed class PadP

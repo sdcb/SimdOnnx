@@ -1,0 +1,48 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// Reduction of the middle axis of [outer, r, inner] into [outer, inner], fp32 accumulation.
+// kind: 0 sum, 1 mean, 2 max, 3 min.
+// wg = 0: one invocation per output, a serial loop over r (strided columns, or short rows).
+// wg = 1: inner == 1 and long rows: one 256-thread workgroup per output row, shared-memory tree.
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) writeonly buffer O { ET o[]; };
+
+layout(push_constant) uniform PC { uint outs, r, inner, kind, wg; } p;
+
+shared float red[256];
+
+float comb(float a, float b)
+{
+    return p.kind <= 1u ? a + b : p.kind == 2u ? max(a, b) : min(a, b);
+}
+
+void main()
+{
+    if (p.wg == 0u)
+    {
+        uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+        if (i >= p.outs) return;
+        uint ou = i / p.inner, in_ = i % p.inner;
+        uint base = ou * p.r * p.inner + in_;
+        float a = float(x[base]);
+        for (uint j = 1u; j < p.r; j++) a = comb(a, float(x[base + j * p.inner]));
+        o[i] = ET(p.kind == 1u ? a / float(p.r) : a);
+        return;
+    }
+    uint row = gl_WorkGroupID.x + gl_WorkGroupID.y * gl_NumWorkGroups.x;
+    if (row >= p.outs) return;
+    uint t = gl_LocalInvocationID.x, base = row * p.r;
+    float a = p.kind <= 1u ? 0.0 : float(x[base]);
+    for (uint j = t; j < p.r; j += 256u) a = comb(a, float(x[base + j]));
+    red[t] = a;
+    barrier();
+    for (uint s = 128u; s > 0u; s >>= 1u)
+    {
+        if (t < s) red[t] = comb(red[t], red[t + s]);
+        barrier();
+    }
+    if (t == 0u) o[row] = ET(p.kind == 1u ? red[0] / float(p.r) : red[0]);
+}

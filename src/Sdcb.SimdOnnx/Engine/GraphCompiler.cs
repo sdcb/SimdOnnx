@@ -38,6 +38,8 @@ internal static class GraphCompiler
         private readonly Dictionary<string, int> _byName = new(StringComparer.Ordinal);
         private readonly List<ExecNode> _nodes = [];
         private readonly List<int> _bufSize = [];
+        /// <summary>Tensor names some node reads or the graph outputs (optional outputs nobody reads may be skipped).</summary>
+        private readonly HashSet<string> _consumed = new(StringComparer.Ordinal);
         private int _inputValue = -1;
         private readonly List<int> _inputValues = [];
 
@@ -136,6 +138,9 @@ internal static class GraphCompiler
                 _inputValues.Add(AddValue(new CValue { Name = inputs[k].Name, Shape = shape, DType = 1, Buf = buf }));
             }
             _inputValue = _inputValues[0];
+            foreach (OnnxNodeData cn in g.Nodes)
+                foreach (string i in cn.Inputs) if (i.Length > 0) _consumed.Add(i);
+            foreach (var go in g.Outputs) _consumed.Add(go.Name);
 
             for (int ni = 0; ni < g.Nodes.Count; ni++)
             {
@@ -1553,6 +1558,32 @@ internal static class GraphCompiler
                 case "Squeeze": EmitSqueeze(n); break;
                 case "Unsqueeze": EmitUnsqueeze(n); break;
                 case "Add" or "Sub" or "Mul" or "Div": EmitElementwise(n, op); break;
+                case "Min" or "Max": EmitMinMax(n, op == "Min" ? EwOp.Min : EwOp.Max); break;
+                case "Exp": EmitMath(n, UnaryKind.Exp); break;
+                case "Log": EmitMath(n, UnaryKind.Log); break;
+                case "Floor": EmitMath(n, UnaryKind.Floor); break;
+                case "Ceil": EmitMath(n, UnaryKind.Ceil); break;
+                case "Neg": EmitMath(n, UnaryKind.Neg); break;
+                case "Abs": EmitMath(n, UnaryKind.Abs); break;
+                case "Reciprocal": EmitMath(n, UnaryKind.Reciprocal); break;
+                case "Round": EmitMath(n, UnaryKind.Round); break;
+                case "Sign": EmitMath(n, UnaryKind.Sign); break;
+                case "ReduceSum": EmitReduce(n, ReduceKind.Sum); break;
+                case "ReduceMax": EmitReduce(n, ReduceKind.Max); break;
+                case "ReduceMin": EmitReduce(n, ReduceKind.Min); break;
+                case "Einsum": EmitEinsum(n); break;
+                case "Flatten": EmitFlatten(n); break;
+                case "Dropout": EmitDropout(n); break;
+                case "HardSwish":
+                {
+                    // x · HardSigmoid(x; 1/6, 1/2): the gated-activation fusion turns it into the hardswish
+                    // op / conv epilogue exactly as for the decomposed form exporters usually write
+                    CValue x = V(Input(0, n));
+                    int g = Emit(ExecOp.HardSigmoid, [Input(0, n)], ActivationValue(n.Outputs[0] + "__hsig", x.Shape),
+                        new HardSigmoidP { Alpha = 1f / 6f, Beta = 0.5f }, n);
+                    Emit(ExecOp.Elementwise, [Input(0, n), g], ActivationValue(n.Outputs[0], x.Shape), new EwP { Op = EwOp.Mul }, n);
+                    break;
+                }
                 case "Identity": Alias(n); break;
                 case "HardSigmoid":
                     Emit(ExecOp.HardSigmoid, [Input(0, n)], ActivationValue(n.Outputs[0], V(Input(0, n)).Shape),
@@ -1806,7 +1837,7 @@ internal static class GraphCompiler
         {
             CValue x = V(Input(0, n));
             if (x.Shape.Length != 4) throw new NotSupportedException($"{n.OpType} '{n.Name}': rank-4 only.");
-            if (n.IntAttr("ceil_mode", 0) != 0) throw new NotSupportedException($"{n.OpType} '{n.Name}': ceil_mode.");
+            bool ceil = n.IntAttr("ceil_mode", 0) != 0;
             int[] kernel = n.IntsAttr("kernel_shape").Select(v => (int)v).ToArray();
             int[] strides = n.IntsAttr("strides").Select(v => (int)v).ToArray();
             if (strides.Length == 0) strides = Enumerable.Repeat(1, kernel.Length).ToArray();   // ONNX default: 1
@@ -1816,10 +1847,30 @@ internal static class GraphCompiler
                 throw new NotSupportedException($"{n.OpType} '{n.Name}': dilations.");
             if (n.Outputs.Count > 1 && n.Outputs[1].Length > 0)
                 throw new NotSupportedException($"{n.OpType} '{n.Name}': Indices output.");
+            bool autoPad = n.StringAttr("auto_pad", "NOTSET") is not ("NOTSET" or "");
             pads = AutoPads(n, pads, x.Shape.AsSpan()[2..].ToArray(), kernel, strides, Enumerable.Repeat(1, kernel.Length).ToArray());
             int[] outShape = (int[])x.Shape.Clone();
             for (int d = 0; d < kernel.Length; d++)
-                outShape[2 + d] = (x.Shape[2 + d] + pads[d] + pads[d + kernel.Length] - kernel[d]) / strides[d] + 1;
+            {
+                int span = x.Shape[2 + d] + pads[d] + pads[d + kernel.Length] - kernel[d];
+                int o = span / strides[d] + 1;
+                // ceil_mode (explicit pads; SAME / VALID already fix the size): one more window when the
+                // stride leaves a partial one, unless it would start in the end padding. The extra
+                // window reads past the end pad: widen it, the kernels skip out-of-range taps
+                if (ceil && !autoPad && span % strides[d] != 0)
+                {
+                    int oc = span / strides[d] + 2;
+                    if ((oc - 1) * strides[d] >= x.Shape[2 + d] + pads[d]) oc--;
+                    if (oc > o)
+                    {
+                        if (avg && n.IntAttr("count_include_pad", 0) != 0)
+                            throw new NotSupportedException($"{n.OpType} '{n.Name}': ceil_mode with count_include_pad.");
+                        pads[d + kernel.Length] += (oc - 1) * strides[d] + kernel[d] - (x.Shape[2 + d] + pads[d] + pads[d + kernel.Length]);
+                        o = oc;
+                    }
+                }
+                outShape[2 + d] = o;
+            }
             Emit(avg ? ExecOp.AvgPool : ExecOp.MaxPool, [Input(0, n)], ActivationValue(n.Outputs[0], outShape),
                 new PoolP { Kernel = kernel, Strides = strides, Pads = pads, CountIncludePad = avg && n.IntAttr("count_include_pad", 0) != 0 }, n);
         }
@@ -1873,6 +1924,7 @@ internal static class GraphCompiler
             CValue x = V(Input(0, n));
             long[] axes = n.IntsAttr("axes");
             if (axes.Length == 0 && n.Inputs.Count > 1 && n.Inputs[1].Length > 0) axes = V(Input(1, n)).Ints!;
+            if (axes.Length == 0) { EmitReduce(n, ReduceKind.Mean); return; }
             int rank = x.Shape.Length;
             long[] norm = axes.Select(a => a < 0 ? a + rank : a).OrderBy(a => a).ToArray();
             bool keep = n.IntAttr("keepdims", 1) == 1;
@@ -1886,7 +1938,10 @@ internal static class GraphCompiler
                 return;
             }
             if (norm.Length != 1 || norm[0] != rank - 1)
-                throw new NotSupportedException($"ReduceMean '{n.Name}': axes [{string.Join(',', axes)}] (rank {rank}).");
+            {
+                EmitReduce(n, ReduceKind.Mean);
+                return;
+            }
             int[] shape = (int[])x.Shape.Clone();
             shape[^1] = 1;
             if (!keep) shape = shape.AsSpan()[..^1].ToArray();
@@ -1950,20 +2005,56 @@ internal static class GraphCompiler
             int rank = x.Shape.Length;
             // opset < 13: default axis 1 and the input is flattened to 2-D at axis, which equals a
             // last-axis softmax only when axis is the last axis
-            int axis = (int)n.IntAttr("axis", _m.Opset is > 0 and < 13 ? 1 : -1);
+            bool coerce = _m.Opset is > 0 and < 13;
+            int axis = (int)n.IntAttr("axis", coerce ? 1 : -1);
             if (axis < 0) axis += rank;
-            if (axis != rank - 1) throw new NotSupportedException($"Softmax '{n.Name}': axis {axis} is not the last.");
-            Emit(ExecOp.Softmax, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), null, n);
+            if (axis == rank - 1 || rank == 0)
+            {
+                Emit(ExecOp.Softmax, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), null, n);
+                return;
+            }
+            string o = n.Outputs[0];
+            if (coerce)
+            {
+                // opset < 13: softmax over the flattened [axis, rank) block, a last-axis softmax of the 2-D view
+                int outer = 1, inner = 1;
+                for (int d = 0; d < rank; d++) if (d < axis) outer *= x.Shape[d]; else inner *= x.Shape[d];
+                int flat = AliasOfValue(Input(0, n), [outer, inner], o + "__flat");
+                int sm = Emit(ExecOp.Softmax, [flat], ActivationValue(o + "__sm", [outer, inner]), null, n);
+                AliasOfValue(sm, x.Shape, o);
+                return;
+            }
+            // one axis: move it last (the transposes dissolve into layouts), softmax, move it back
+            int[] perm = Enumerable.Range(0, rank).Where(d => d != axis).Append(axis).ToArray();
+            int[] inv = new int[rank];
+            for (int d = 0; d < rank; d++) inv[perm[d]] = d;
+            int[] ts = perm.Select(d => x.Shape[d]).ToArray();
+            int t = Emit(ExecOp.Transpose, [Input(0, n)], ActivationValue(o + "__t", ts), new TransposeP { Perm = perm }, n);
+            int s2 = Emit(ExecOp.Softmax, [t], ActivationValue(o + "__sm", ts), null, n);
+            Emit(ExecOp.Transpose, [s2], ActivationValue(o, x.Shape), new TransposeP { Perm = inv }, n);
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private void EmitPow(OnnxNodeData n)
         {
             CValue e = V(Input(1, n));
-            if (e.Floats is not { Length: 1 } f || f[0] != 2f)
-                throw new NotSupportedException($"Pow '{n.Name}': only a constant exponent of 2.");
+            float c;
+            if (e.Floats is { Length: 1 } f) c = f[0];
+            else if (e.Ints is { Length: 1 } iv) c = iv[0];
+            else throw new NotSupportedException($"Pow '{n.Name}': only a constant scalar exponent.");
             CValue x = V(Input(0, n));
-            Emit(ExecOp.Elementwise, [Input(0, n), Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new EwP { Op = EwOp.Mul }, n);
+            int[] shape = BroadcastShape(x.Shape, e.Shape);
+            if (!shape.SequenceEqual(x.Shape)) throw new NotSupportedException($"Pow '{n.Name}': the exponent broadcasts the base.");
+            if (c == 2f)   // x·x: the layer-norm fusion matches this form
+                Emit(ExecOp.Elementwise, [Input(0, n), Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new EwP { Op = EwOp.Mul }, n);
+            else if (c == 1f)
+                AliasOfValue(Input(0, n), x.Shape, n.Outputs[0]);
+            else if (c == 0.5f)
+                Emit(ExecOp.Sqrt, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), null, n);
+            else if (c == -1f)
+                Emit(ExecOp.Unary, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new UnaryP { Kind = UnaryKind.Reciprocal }, n);
+            else
+                Emit(ExecOp.Unary, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new UnaryP { Kind = UnaryKind.Pow, Arg = c }, n);
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -2030,10 +2121,33 @@ internal static class GraphCompiler
             float eps = n.FloatAttr("epsilon", 1e-5f);
             int axis = (int)n.IntAttr("axis", -1);
             if (axis < 0) axis += x.Shape.Length;
-            if (axis != x.Shape.Length - 1)
-                throw new NotSupportedException("LayerNorm only over last dim.");
-            Emit(ExecOp.LayerNorm, [Input(0, n), Input(1, n), Input(2, n)],
-                ActivationValue(n.Outputs[0], x.Shape), new LnP { Eps = eps }, n);
+            if (n.Outputs.Skip(1).Any(o => o.Length > 0 && _consumed.Contains(o)))
+                throw new NotSupportedException($"LayerNorm '{n.Name}': Mean / InvStdDev outputs.");
+            int rank = x.Shape.Length;
+            if (axis == rank - 1)
+            {
+                Emit(ExecOp.LayerNorm, [Input(0, n), Input(1, n), Input(2, n)],
+                    ActivationValue(n.Outputs[0], x.Shape), new LnP { Eps = eps }, n);
+                return;
+            }
+            // normalized over [axis, rank): a last-axis layer norm of the [outer, inner] view, with the scale
+            // and bias broadcast to the block and flattened
+            int outer = 1, inner = 1;
+            for (int d = 0; d < rank; d++) if (d < axis) outer *= x.Shape[d]; else inner *= x.Shape[d];
+            int[] block = x.Shape.AsSpan()[axis..].ToArray();
+            int Flat(int i, string tag, float dflt)
+            {
+                if (n.Inputs.Count <= i || n.Inputs[i].Length == 0)
+                    return AddValue(new CValue { Name = n.Name + tag, Shape = [inner], DType = 1, Floats = Enumerable.Repeat(dflt, inner).ToArray() });
+                CValue c = V(Input(i, n));
+                if (c.Floats is null) throw new NotSupportedException($"LayerNorm '{n.Name}': non-constant scale / bias.");
+                return AddValue(new CValue { Name = n.Name + tag, Shape = [inner], DType = 1, Floats = _m.Intern(n.Name + tag, BroadcastTo(c.Floats, c.Shape, block)) });
+            }
+            string o = n.Outputs[0];
+            int flat = AliasOfValue(Input(0, n), [outer, inner], o + "__flat");
+            int ln = Emit(ExecOp.LayerNorm, [flat, Flat(1, "__ln_scale", 1f), Flat(2, "__ln_bias", 0f)],
+                ActivationValue(o + "__ln", [outer, inner]), new LnP { Eps = eps }, n);
+            AliasOfValue(ln, x.Shape, o);
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -2244,6 +2358,221 @@ internal static class GraphCompiler
             int[] shape = BroadcastShape(va.Shape, vb.Shape);
             var eop = op switch { "Add" => EwOp.Add, "Sub" => EwOp.Sub, "Mul" => EwOp.Mul, "Div" => EwOp.Div, _ => throw new() };
             Emit(ExecOp.Elementwise, [a, b], ActivationValue(n.Outputs[0], shape), new EwP { Op = eop }, n);
+        }
+
+        /// <summary>Variadic Min / Max (numpy broadcast) as a chain of binary elementwise ops.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitMinMax(OnnxNodeData n, EwOp op)
+        {
+            int[] ins = Inputs(n).Where(i => i >= 0).ToArray();
+            if (ins.Length == 0) throw new InvalidDataException($"{n.OpType} '{n.Name}': no inputs.");
+            if (ins.Length == 1)
+            {
+                AliasOfValue(ins[0], V(ins[0]).Shape, n.Outputs[0]);
+                return;
+            }
+            int acc = ins[0];
+            for (int k = 1; k < ins.Length; k++)
+            {
+                int[] shape = BroadcastShape(V(acc).Shape, V(ins[k]).Shape);
+                string name = k == ins.Length - 1 ? n.Outputs[0] : $"{n.Outputs[0]}__{k}";
+                acc = Emit(ExecOp.Elementwise, [acc, ins[k]], ActivationValue(name, shape), new EwP { Op = op }, n);
+            }
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitMath(OnnxNodeData n, UnaryKind kind)
+        {
+            CValue x = V(Input(0, n));
+            Emit(ExecOp.Unary, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape), new UnaryP { Kind = kind }, n);
+        }
+
+        /// <summary>
+        /// ReduceSum / Mean / Max / Min over any axes: one keepdims <see cref="ExecOp.Reduce"/> per run of
+        /// consecutive axes, then (keepdims = 0) a zero-copy view without them. Axes come as the attribute
+        /// (older opsets) or the second input (ReduceSum 13+, the others 18+); none reduces everything unless
+        /// noop_with_empty_axes.
+        /// </summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitReduce(OnnxNodeData n, ReduceKind kind)
+        {
+            CValue x = V(Input(0, n));
+            int rank = x.Shape.Length;
+            long[] axes = IntsArg(n, 1, "axes") ?? [];
+            bool keep = n.IntAttr("keepdims", 1) != 0;
+            string o = n.Outputs[0];
+            if (axes.Length == 0 && n.IntAttr("noop_with_empty_axes", 0) != 0)
+            {
+                AliasOfValue(Input(0, n), x.Shape, o);
+                return;
+            }
+            int[] ax = axes.Length == 0 ? Enumerable.Range(0, rank).ToArray()
+                : axes.Select(a => (int)(a < 0 ? a + rank : a)).Distinct().OrderBy(a => a).ToArray();
+            if (ax.Any(a => a < 0 || a >= rank)) throw new InvalidDataException($"{n.OpType} '{n.Name}': axis out of range.");
+            if (x.ElementCount == 0) throw new NotSupportedException($"{n.OpType} '{n.Name}': empty input.");
+            // runs of consecutive axes (size-1 dims reduce to themselves and are skipped)
+            var runs = new List<(int a, int c)>();
+            foreach (int a in ax.Where(a => x.Shape[a] != 1))
+                if (runs.Count > 0 && runs[^1].a + runs[^1].c == a) runs[^1] = (runs[^1].a, runs[^1].c + 1);
+                else runs.Add((a, 1));
+            int cur = Input(0, n);
+            int[] shape = (int[])x.Shape.Clone();
+            if (runs.Count == 0)
+                cur = Emit(ExecOp.Copy, [cur], ActivationValue(o + "__r", shape), null, n);
+            // max / min of maxes / mins; a mean of equal-size means: every run can keep the kind
+            for (int k = 0; k < runs.Count; k++)
+            {
+                for (int d = runs[k].a; d < runs[k].a + runs[k].c; d++) shape[d] = 1;
+                cur = Emit(ExecOp.Reduce, [cur], ActivationValue(keep && k == runs.Count - 1 ? o : $"{o}__r{k}", (int[])shape.Clone()),
+                    new ReduceP { Kind = kind, Axis = runs[k].a, Count = runs[k].c }, n);
+            }
+            if (!keep)
+                AliasOfValue(cur, Enumerable.Range(0, rank).Where(d => Array.IndexOf(ax, d) < 0).Select(d => x.Shape[d]).ToArray(), o);
+            else if (runs.Count == 0)
+                AliasOfValue(cur, shape, o);
+        }
+
+        /// <summary>Flatten: a zero-copy [prod(dims before axis), prod(the rest)] view.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitFlatten(OnnxNodeData n)
+        {
+            CValue x = V(Input(0, n));
+            int rank = x.Shape.Length, axis = (int)n.IntAttr("axis", 1);
+            if (axis < 0) axis += rank;
+            int outer = 1, inner = 1;
+            for (int d = 0; d < rank; d++) if (d < axis) outer *= x.Shape[d]; else inner *= x.Shape[d];
+            AliasOfValue(Input(0, n), [outer, inner], n.Outputs[0]);
+        }
+
+        /// <summary>Inference Dropout: the identity (the mask output is not produced).</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitDropout(OnnxNodeData n)
+        {
+            if (n.IntAttr("training_mode", 0) != 0
+                || n.Inputs.Count > 2 && n.Inputs[2].Length > 0 && V(Input(2, n)).Ints is [not 0])
+                throw new NotSupportedException($"Dropout '{n.Name}': training mode.");
+            if (n.Outputs.Count > 1 && n.Outputs[1].Length > 0 && _consumed.Contains(n.Outputs[1]))
+                throw new NotSupportedException($"Dropout '{n.Name}': mask output.");
+            Alias(n);
+        }
+
+        /// <summary>
+        /// Einsum with two operands that is a batched matrix product: every letter is a batch (both inputs and
+        /// the output), an M / N letter (one input and the output) or a contracted K letter (both inputs, not the
+        /// output). Lowered to transposes / views around one <see cref="ExecOp.MatMul"/>; the transposes dissolve
+        /// into layouts. Repeated letters (diagonals), ellipses and single-input sums are refused.
+        /// </summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitEinsum(OnnxNodeData n)
+        {
+            string eq = n.StringAttr("equation", "").Replace(" ", "");
+            int arrow = eq.IndexOf("->", StringComparison.Ordinal);
+            string[] lhs = (arrow < 0 ? eq : eq[..arrow]).Split(',');
+            if (arrow < 0 || lhs.Length != 2 || n.Inputs.Count != 2 || eq.Contains('.'))
+                throw new NotSupportedException($"Einsum '{n.Name}': '{eq}' (two operands and an explicit output only).");
+            string sa = lhs[0], sb = lhs[1], so = eq[(arrow + 2)..];
+            foreach (string t in (string[])[sa, sb, so])
+                if (t.Distinct().Count() != t.Length) throw new NotSupportedException($"Einsum '{n.Name}': repeated index in '{eq}'.");
+            int ia = Input(0, n), ib = Input(1, n);
+            CValue va = V(ia), vb = V(ib);
+            if (va.Shape.Length != sa.Length || vb.Shape.Length != sb.Length) throw new InvalidDataException($"Einsum '{n.Name}': rank mismatch.");
+            var size = new Dictionary<char, int>();
+            void Dim(char c, int d)
+            {
+                if (size.TryGetValue(c, out int s) && s != d && s != 1 && d != 1)
+                    throw new InvalidDataException($"Einsum '{n.Name}': '{c}' is {s} and {d}.");
+                size[c] = size.TryGetValue(c, out int s2) ? Math.Max(s2, d) : d;
+            }
+            for (int i = 0; i < sa.Length; i++) Dim(sa[i], va.Shape[i]);
+            for (int i = 0; i < sb.Length; i++) Dim(sb[i], vb.Shape[i]);
+            if (so.Any(c => !size.ContainsKey(c))) throw new InvalidDataException($"Einsum '{n.Name}': unknown output index.");
+            string batch = new(so.Where(c => sa.Contains(c) && sb.Contains(c)).ToArray());
+            string mm = new(so.Where(c => sa.Contains(c) && !sb.Contains(c)).ToArray());
+            string nn = new(so.Where(c => sb.Contains(c) && !sa.Contains(c)).ToArray());
+            string kk = new(sa.Where(c => sb.Contains(c) && !so.Contains(c)).ToArray());
+            if (sa.Any(c => !so.Contains(c) && !sb.Contains(c)) || sb.Any(c => !so.Contains(c) && !sa.Contains(c)))
+                throw new NotSupportedException($"Einsum '{n.Name}': '{eq}' sums an index of one operand.");
+            // broadcast batch dims must agree (a size-1 batch dim on one side only is not lowered)
+            foreach (char c in batch)
+                if (va.Shape[sa.IndexOf(c)] != vb.Shape[sb.IndexOf(c)])
+                    throw new NotSupportedException($"Einsum '{n.Name}': broadcast batch index '{c}'.");
+            int P(string s) => s.Aggregate(1, (acc, c) => acc * size[c]);
+            int B = P(batch), M = P(mm), N = P(nn), K = P(kk);
+            string o = n.Outputs[0];
+            int Arrange(int v, string have, string want, int[] view, string tag)
+            {
+                int[] perm = want.Select(c => have.IndexOf(c)).ToArray();
+                if (!perm.SequenceEqual(Enumerable.Range(0, perm.Length)))
+                {
+                    int[] ts = perm.Select(p => V(v).Shape[p]).ToArray();
+                    v = V(v).Floats is { } cf   // a constant operand (weights) is permuted now
+                        ? AddValue(new CValue { Name = $"{o}__{tag}t", Shape = ts, DType = 1, Floats = _m.Intern($"{o}__{tag}t", Permute(cf, V(v).Shape, perm)) })
+                        : Emit(ExecOp.Transpose, [v], ActivationValue($"{o}__{tag}t", ts), new TransposeP { Perm = perm }, n);
+                }
+                return AliasOfValue(v, view, $"{o}__{tag}");
+            }
+            int a3 = Arrange(ia, sa, batch + mm + kk, [B, M, K], "a");
+            int b3 = Arrange(ib, sb, batch + kk + nn, [B, K, N], "b");
+            int prod = Emit(ExecOp.MatMul, [a3, b3], ActivationValue(o + "__mm", [B, M, N]), null, n);
+            string got = batch + mm + nn;
+            int[] gotShape = got.Select(c => size[c]).ToArray();
+            int[] perm2 = so.Select(c => got.IndexOf(c)).ToArray();
+            if (perm2.SequenceEqual(Enumerable.Range(0, perm2.Length)))
+                AliasOfValue(prod, gotShape, o);
+            else
+            {
+                int g = AliasOfValue(prod, gotShape, o + "__mmv");
+                Emit(ExecOp.Transpose, [g], ActivationValue(o, so.Select(c => size[c]).ToArray()), new TransposeP { Perm = perm2 }, n);
+            }
+        }
+
+        /// <summary>A zero-copy view of value <paramref name="src"/> with another shape (same element count).</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private int AliasOfValue(int src, int[] shape, string name)
+        {
+            CValue x = V(src);
+            if (shape.Aggregate(1L, (a, b) => a * b) != x.ElementCount)
+                throw new InvalidOperationException($"view '{name}': {x.ElementCount} elements as [{string.Join(',', shape)}].");
+            return AddValue(new CValue { Name = name, Shape = shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, Ints = x.Ints, AliasOf = x.Buf >= 0 ? src : -1 });
+        }
+
+        /// <summary>Row-major transpose of a constant: dst dim i is src dim perm[i].</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private static float[] Permute(float[] src, int[] shape, int[] perm)
+        {
+            int rank = shape.Length;
+            int[] ss = Strides(shape), ds = Strides(perm.Select(p => shape[p]).ToArray());
+            float[] dst = new float[src.Length];
+            for (int e = 0; e < dst.Length; e++)
+            {
+                int rem = e, off = 0;
+                for (int d = 0; d < rank; d++) { off += rem / ds[d] * ss[perm[d]]; rem %= ds[d]; }
+                dst[e] = src[off];
+            }
+            return dst;
+        }
+
+        /// <summary>Constant <paramref name="src"/> broadcast (numpy, right-aligned) to <paramref name="shape"/>, row-major.</summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private static float[] BroadcastTo(float[] src, int[] srcShape, int[] shape)
+        {
+            int rank = shape.Length, n = shape.Aggregate(1, (a, b) => a * b);
+            int[] st = new int[rank];
+            for (int i = rank - 1, acc = 1, j = srcShape.Length - 1; i >= 0; i--, j--)
+            {
+                int d = j >= 0 ? srcShape[j] : 1;
+                st[i] = d == 1 ? 0 : acc;
+                acc *= d;
+            }
+            float[] dst = new float[n];
+            int[] os = Strides(shape);
+            for (int e = 0; e < n; e++)
+            {
+                int rem = e, off = 0;
+                for (int d = 0; d < rank; d++) { off += rem / os[d] * st[d]; rem %= os[d]; }
+                dst[e] = src[off];
+            }
+            return dst;
         }
 
         // ---------- helpers ----------

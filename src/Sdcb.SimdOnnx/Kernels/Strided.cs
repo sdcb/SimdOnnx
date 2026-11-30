@@ -89,7 +89,7 @@ internal static unsafe class Strided
                     for (int i = 0; i < inner; i++)
                     {
                         float x = pa[i * ia], y = pb[i * ib];
-                        float v = op switch { EwOp.Add => x + y, EwOp.Sub => x - y, EwOp.Mul => x * y, _ => x / y };
+                        float v = op switch { EwOp.Add => x + y, EwOp.Sub => x - y, EwOp.Mul => x * y, EwOp.Min => MathF.Min(x, y), EwOp.Max => MathF.Max(x, y), _ => x / y };
                         pd[i] = relu && v < 0f ? 0f : v;
                     }
             }

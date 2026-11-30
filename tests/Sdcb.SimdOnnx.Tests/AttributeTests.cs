@@ -95,12 +95,13 @@ public class AttributeTests
     [Fact]
     public void Softmax_Opset11_DefaultsToAxisOne()
     {
-        // rank 2: axis 1 is the last axis, so it runs; rank 3: the flatten-at-axis-1 form is refused
+        // rank 2: axis 1 is the last axis; rank 3: one softmax over the flattened [1, rank) block per batch row
         byte[] Model(params int[] shape) => new OnnxBuilder().Opset(11).Input("x", shape)
             .Node("Softmax", ["x"], ["y"]).Output("y").Build();
         float[] y = Run(Model(2, 3), [2, 3], [0, 0, 0, 1, 1, 1]);
         Assert.All(y, v => Assert.Equal(1f / 3, v, 6));
-        Assert.Throws<NotSupportedException>(() => GraphCompiler.Compile(OnnxModel.Load(Model(2, 3, 4)), [2, 3, 4]));
+        float[] x3 = Enumerable.Range(0, 24).Select(i => i < 12 ? 0f : 2f).ToArray();
+        Assert.All(Run(Model(2, 3, 4), [2, 3, 4], x3), v => Assert.Equal(1f / 12, v, 6));
     }
 
     [Fact]

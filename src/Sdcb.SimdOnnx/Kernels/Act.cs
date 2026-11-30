@@ -87,7 +87,7 @@ internal static unsafe class Act
         int k = n < ParallelMin ? 1 : (int)Math.Min(Par.Threads, Math.Max(1, n / (ParallelMin / 2)));
         if (k == 1) { Run(s, d, n, op); return; }
         nint ps = (nint)s, pd = (nint)d;
-        long step = (n / k + 15) & ~15L;
+        long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
         Par.For(0, k, t =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);

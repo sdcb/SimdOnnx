@@ -340,7 +340,7 @@ internal static unsafe partial class Nhwc
                         {
                             V4 a = Vector128.Load(f + ch), b = Vector128.Load(vp + ch);
                             if (rev) (a, b) = (b, a);
-                            V4 s = op switch { EwOp.Add => a + b, EwOp.Sub => a - b, EwOp.Mul => a * b, _ => a / b };
+                            V4 s = op switch { EwOp.Add => a + b, EwOp.Sub => a - b, EwOp.Mul => a * b, EwOp.Min => Vector128.Min(a, b), EwOp.Max => Vector128.Max(a, b), _ => a / b };
                             if (relu) s = Vector128.Max(s, V4.Zero);
                             s.Store(d + ch);
                         }
@@ -348,7 +348,7 @@ internal static unsafe partial class Nhwc
                     {
                         float a = f[ch], b = vp[ch];
                         if (rev) (a, b) = (b, a);
-                        float s = op switch { EwOp.Add => a + b, EwOp.Sub => a - b, EwOp.Mul => a * b, _ => a / b };
+                        float s = op switch { EwOp.Add => a + b, EwOp.Sub => a - b, EwOp.Mul => a * b, EwOp.Min => MathF.Min(a, b), EwOp.Max => MathF.Max(a, b), _ => a / b };
                         d[ch] = relu ? MathF.Max(s, 0f) : s;
                     }
                 }

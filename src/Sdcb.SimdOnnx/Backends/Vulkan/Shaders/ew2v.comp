@@ -2,7 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 #include "et.glsl"
 // Elementwise binary + fused activation, contiguous same-shape fast path (4 floats/thread).
-// op: 0 add 1 sub 2 mul 3 div;  act: 0 none 1 relu 2 sigmoid
+// op: 0 add 1 sub 2 mul 3 div 4 min 5 max;  act: 0 none 1 relu 2 sigmoid
 layout(local_size_x = 256) in;
 
 layout(set = 0, binding = 0) readonly buffer A { ET4 a[]; };
@@ -19,6 +19,8 @@ void main()
     if (p.op == 0u) v = va + vb;
     else if (p.op == 1u) v = va - vb;
     else if (p.op == 2u) v = va * vb;
+    else if (p.op == 4u) v = min(va, vb);
+    else if (p.op == 5u) v = max(va, vb);
     else v = va / vb;
     if (p.act == 1u) v = max(v, vec4(0.0));
     else if (p.act == 2u) v = 1.0 / (1.0 + exp(-v));

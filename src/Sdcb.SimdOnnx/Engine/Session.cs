@@ -173,6 +173,23 @@ internal sealed unsafe class InferenceSession : IDisposable
                 break;
             }
             case ExecOp.Sqrt: Ops.Sqrt(GetIn(n.In[0]), GetSpan(n.Out[0])); break;
+            case ExecOp.Unary:
+            {
+                var p = (UnaryP)n.P!;
+                ReadOnlySpan<float> s = GetIn(n.In[0]);
+                Span<float> d = GetSpan(n.Out[0]);
+                fixed (float* sp = s, dp = d) MathOps.Unary(sp, dp, d.Length, p.Kind, p.Arg);
+                break;
+            }
+            case ExecOp.Reduce:
+            {
+                var p = (ReduceP)n.P!;
+                (long outer, long r, long inner) = p.Split(values[n.In[0]]);
+                ReadOnlySpan<float> s = GetIn(n.In[0]);
+                Span<float> d = GetSpan(n.Out[0]);
+                fixed (float* sp = s, dp = d) MathOps.Reduce(sp, dp, outer, r, inner, p.Kind);
+                break;
+            }
             case ExecOp.HardSwish: Ops.Activation(GetIn(n.In[0]), GetSpan(n.Out[0]), ActivationKind.HardSwish); break;
             case ExecOp.Swish: Ops.Activation(GetIn(n.In[0]), GetSpan(n.Out[0]), ActivationKind.Swish); break;
             case ExecOp.LeakyRelu or ExecOp.Tanh or ExecOp.Clip:

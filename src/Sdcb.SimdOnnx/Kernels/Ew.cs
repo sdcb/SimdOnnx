@@ -50,6 +50,20 @@ internal static unsafe class Ew
         public Vector<float> V(Vector<float> a, Vector<float> b) => a / b;
         public float S(float a, float b) => a / b;
     }
+    private struct Min : IOp
+    {
+        public Vector256<float> V(Vector256<float> a, Vector256<float> b) => Vector256.Min(a, b);
+        public Vector128<float> V(Vector128<float> a, Vector128<float> b) => Vector128.Min(a, b);
+        public Vector<float> V(Vector<float> a, Vector<float> b) => Vector.Min(a, b);
+        public float S(float a, float b) => MathF.Min(a, b);
+    }
+    private struct Max : IOp
+    {
+        public Vector256<float> V(Vector256<float> a, Vector256<float> b) => Vector256.Max(a, b);
+        public Vector128<float> V(Vector128<float> a, Vector128<float> b) => Vector128.Max(a, b);
+        public Vector<float> V(Vector<float> a, Vector<float> b) => Vector.Max(a, b);
+        public float S(float a, float b) => MathF.Max(a, b);
+    }
     // operands swapped: s op x for scalar / vector broadcasts on the left
     private struct RSub : IOp
     {
@@ -79,6 +93,8 @@ internal static unsafe class Ew
             case EwOp.Add: Split<Add>(a, b, d, n, relu); break;
             case EwOp.Sub: Split<Sub>(a, b, d, n, relu); break;
             case EwOp.Mul: Split<Mul>(a, b, d, n, relu); break;
+            case EwOp.Min: Split<Min>(a, b, d, n, relu); break;
+            case EwOp.Max: Split<Max>(a, b, d, n, relu); break;
             default: Split<Div>(a, b, d, n, relu); break;
         }
     }
@@ -91,6 +107,8 @@ internal static unsafe class Ew
             case EwOp.Add: Run<Add>(a, b, d, n, relu); break;
             case EwOp.Sub: Run<Sub>(a, b, d, n, relu); break;
             case EwOp.Mul: Run<Mul>(a, b, d, n, relu); break;
+            case EwOp.Min: Run<Min>(a, b, d, n, relu); break;
+            case EwOp.Max: Run<Max>(a, b, d, n, relu); break;
             default: Run<Div>(a, b, d, n, relu); break;
         }
     }
@@ -102,6 +120,8 @@ internal static unsafe class Ew
         {
             case EwOp.Add: RunS<Add>(a, s, d, n, relu); break;
             case EwOp.Mul: RunS<Mul>(a, s, d, n, relu); break;
+            case EwOp.Min: RunS<Min>(a, s, d, n, relu); break;
+            case EwOp.Max: RunS<Max>(a, s, d, n, relu); break;
             case EwOp.Sub when rev: RunS<RSub>(a, s, d, n, relu); break;
             case EwOp.Sub: RunS<Sub>(a, s, d, n, relu); break;
             case EwOp.Div when rev: RunS<RDiv>(a, s, d, n, relu); break;
@@ -116,6 +136,8 @@ internal static unsafe class Ew
         {
             case EwOp.Add: SplitS<Add>(a, s, d, n, relu); break;
             case EwOp.Mul: SplitS<Mul>(a, s, d, n, relu); break;
+            case EwOp.Min: SplitS<Min>(a, s, d, n, relu); break;
+            case EwOp.Max: SplitS<Max>(a, s, d, n, relu); break;
             case EwOp.Sub when rev: SplitS<RSub>(a, s, d, n, relu); break;
             case EwOp.Sub: SplitS<Sub>(a, s, d, n, relu); break;
             case EwOp.Div when rev: SplitS<RDiv>(a, s, d, n, relu); break;
@@ -130,6 +152,8 @@ internal static unsafe class Ew
         {
             case EwOp.Add: SplitC<Add>(full, vec, d, rows, c, relu); break;
             case EwOp.Mul: SplitC<Mul>(full, vec, d, rows, c, relu); break;
+            case EwOp.Min: SplitC<Min>(full, vec, d, rows, c, relu); break;
+            case EwOp.Max: SplitC<Max>(full, vec, d, rows, c, relu); break;
             case EwOp.Sub when rev: SplitC<RSub>(full, vec, d, rows, c, relu); break;
             case EwOp.Sub: SplitC<Sub>(full, vec, d, rows, c, relu); break;
             case EwOp.Div when rev: SplitC<RDiv>(full, vec, d, rows, c, relu); break;
@@ -145,7 +169,7 @@ internal static unsafe class Ew
         int k = Chunks(n);
         if (k == 1) { Run<T>(a, b, d, n, relu); return; }
         nint pa = (nint)a, pb = (nint)b, pd = (nint)d;
-        long step = (n / k + 15) & ~15L;
+        long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
         Par.For(0, k, t =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);
@@ -158,7 +182,7 @@ internal static unsafe class Ew
         int k = Chunks(n);
         if (k == 1) { RunS<T>(a, s, d, n, relu); return; }
         nint pa = (nint)a, pd = (nint)d;
-        long step = (n / k + 15) & ~15L;
+        long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
         Par.For(0, k, t =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);

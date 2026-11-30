@@ -1,7 +1,8 @@
 // Elementwise / shape kernels. All activation storage is fp16
 // (half/half4); math fp32 — see common.metal.
 
-// ---- unary: mode 0 relu, 1 sigmoid, 2 erf, 3 gelu, 4 copy, 5 hardswish, 6 swish ----
+// ---- unary: mode 0 relu, 1 sigmoid, 2 erf, 3 gelu, 4 copy, 5 hardswish, 6 swish,
+//      7 + UnaryKind: 7 exp, 8 log, 9 floor, 10 ceil, 11 neg, 12 abs, 13 reciprocal, 14 round (half to even), 15 sign, 16 sqrt ----
 struct PcUnary { uint n, mode; };
 kernel void unary(device const half* x [[buffer(0)]],
                   device half* o [[buffer(1)]],
@@ -17,6 +18,16 @@ kernel void unary(device const half* x [[buffer(0)]],
     else if (p.mode == 3u) r = 0.5f * v * (1.0f + ferf1(v * 0.7071067811865475f));
     else if (p.mode == 5u) r = v * clamp(v + 3.0f, 0.0f, 6.0f) * (1.0f / 6.0f);
     else if (p.mode == 6u) r = v / (1.0f + fexp1(-v));
+    else if (p.mode == 7u) r = precise::exp(v);
+    else if (p.mode == 8u) r = precise::log(v);
+    else if (p.mode == 9u) r = floor(v);
+    else if (p.mode == 10u) r = ceil(v);
+    else if (p.mode == 11u) r = -v;
+    else if (p.mode == 12u) r = fabs(v);
+    else if (p.mode == 13u) r = 1.0f / v;
+    else if (p.mode == 14u) r = rint(v);
+    else if (p.mode == 15u) r = sign(v);
+    else if (p.mode == 16u) r = precise::sqrt(v);
     else r = v;
     o[gid] = half(r);
 }
@@ -40,7 +51,8 @@ kernel void ew2(device const half* a [[buffer(0)]],
     uint d2 = r1 / p.s2, d3 = r1 % p.s2;
     float va = float(a[d0 * p.as0 + d1 * p.as1 + d2 * p.as2 + d3 * p.as3]);
     float vb = float(b[d0 * p.bs0 + d1 * p.bs1 + d2 * p.bs2 + d3 * p.bs3]);
-    float v = p.op == 0u ? va + vb : p.op == 1u ? va - vb : p.op == 2u ? va * vb : va / vb;
+    float v = p.op == 0u ? va + vb : p.op == 1u ? va - vb : p.op == 2u ? va * vb
+        : p.op == 4u ? min(va, vb) : p.op == 5u ? max(va, vb) : va / vb;
     if (p.act == 1u) v = max(v, 0.0f);
     else if (p.act == 2u) v = 1.0f / (1.0f + exp(-v));
     o[gid] = half(v);
@@ -59,6 +71,8 @@ kernel void ew2v(device const half4* a [[buffer(0)]],
     if (p.op == 0u) v = va + vb;
     else if (p.op == 1u) v = va - vb;
     else if (p.op == 2u) v = va * vb;
+    else if (p.op == 4u) v = min(va, vb);
+    else if (p.op == 5u) v = max(va, vb);
     else v = va / vb;
     if (p.act == 1u) v = max(v, float4(0.0f));
     else if (p.act == 2u) v = 1.0f / (1.0f + exp(-v));
@@ -80,6 +94,8 @@ kernel void ew2c4(device const half4* d [[buffer(0)]],
     if (p.op == 0u) r = va + vb;
     else if (p.op == 1u) r = va - vb;
     else if (p.op == 2u) r = va * vb;
+    else if (p.op == 4u) r = min(va, vb);
+    else if (p.op == 5u) r = max(va, vb);
     else r = va / vb;
     if (p.act == 1u) r = max(r, float4(0.0f));
     else if (p.act == 2u) r = 1.0f / (1.0f + exp(-r));
@@ -116,7 +132,8 @@ kernel void transpose6(device const half* x [[buffer(0)]],
     o[gid] = x[d0 * p.ps0 + d1 * p.ps1 + d2 * p.ps2 + d3 * p.ps3 + d4 * p.ps4 + d5 * p.ps5];
 }
 
-// ---- unary2: mode 0 leaky relu (x >= 0 ? x : a x), 1 b tanh(a x), 2 clip(x, a, b), 3 a x + b ----
+// ---- unary2: mode 0 leaky relu (x >= 0 ? x : a x), 1 b tanh(a x), 2 clip(x, a, b), 3 a x + b,
+//      4 pow(x, a) (constant exponent; a negative base keeps its sign for odd integer exponents) ----
 struct PcUnary2 { uint n, mode; float a, b; };
 kernel void unary2(device const half* x [[buffer(0)]],
                    device half* o [[buffer(1)]],
@@ -129,6 +146,13 @@ kernel void unary2(device const half* x [[buffer(0)]],
     if (p.mode == 0u) r = v >= 0.0f ? v : v * p.a;
     else if (p.mode == 1u) r = p.b * precise::tanh(clamp(v * p.a, -15.0f, 15.0f));
     else if (p.mode == 2u) r = min(max(v, p.a), p.b);
+    else if (p.mode == 4u)
+    {
+        float m = precise::pow(fabs(v), p.a);
+        bool integral = p.a == floor(p.a);
+        bool odd = integral && fmod(fabs(p.a), 2.0f) == 1.0f;
+        r = v < 0.0f ? (integral ? (odd ? -m : m) : NAN) : (v == 0.0f && p.a == 0.0f ? 1.0f : m);
+    }
     else r = v * p.a + p.b;
     o[gid] = half(r);
 }
@@ -545,4 +569,40 @@ kernel void attn_d64(device const half* q [[buffer(0)]], device const half* k [[
     threadgroup float kt[32 * 64], vt[32 * 64];
     uint tid = lid.x;
     attn_body<64, 32>(q, k, v, o, p, wg, tid, kt, vt);
+}
+
+// ---- reduce: [outer, r, inner] -> [outer, inner], fp32 accumulation; kind 0 sum, 1 mean, 2 max, 3 min ----
+struct PcReduce { uint outs, r, inner, kind; };
+static inline float reduce_comb(float a, float b, uint kind)
+{
+    return kind <= 1u ? a + b : kind == 2u ? max(a, b) : min(a, b);
+}
+// one thread per output, a serial loop over r (strided columns or short rows)
+kernel void reduce(device const half* x [[buffer(0)]],
+                   device half* o [[buffer(1)]],
+                   constant PcReduce& p [[buffer(2)]],
+                   uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.outs) return;
+    uint ou = gid / p.inner, in_ = gid % p.inner;
+    uint base = ou * p.r * p.inner + in_;
+    float a = float(x[base]);
+    for (uint j = 1u; j < p.r; j++) a = reduce_comb(a, float(x[base + j * p.inner]), p.kind);
+    o[gid] = half(p.kind == 1u ? a / float(p.r) : a);
+}
+// contiguous rows (inner == 1): one simdgroup per row, 8 rows per threadgroup
+kernel void reduce_rows(device const half* x [[buffer(0)]],
+                        device half* o [[buffer(1)]],
+                        constant PcReduce& p [[buffer(2)]],
+                        uint wg [[threadgroup_position_in_grid]],
+                        uint tid [[thread_position_in_threadgroup]])
+{
+    uint lane = tid & 31u;
+    uint row = wg * 8u + (tid >> 5);
+    if (row >= p.outs) return;
+    uint base = row * p.r;
+    float a = p.kind <= 1u ? 0.0f : float(x[base]);
+    for (uint j = lane; j < p.r; j += 32u) a = reduce_comb(a, float(x[base + j]), p.kind);
+    a = p.kind <= 1u ? simd_sum(a) : p.kind == 2u ? simd_max(a) : simd_min(a);
+    if (lane == 0u) o[row] = half(p.kind == 1u ? a / float(p.r) : a);
 }

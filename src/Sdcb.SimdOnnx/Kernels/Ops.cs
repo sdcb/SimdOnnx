@@ -475,11 +475,11 @@ internal static unsafe partial class Ops
         for (; i + VL <= n; i += VL)
         {
             var va = Simd.VectorLoad(a, i); var vb = Simd.VectorLoad(b, i);
-            var r = op switch { 0 => va + vb, 1 => va - vb, 2 => va * vb, _ => va / vb };
+            var r = op switch { 0 => va + vb, 1 => va - vb, 2 => va * vb, 4 => Vector.Min(va, vb), 5 => Vector.Max(va, vb), _ => va / vb };
             Simd.VectorStore(d, i, r);
         }
         for (; i < n; i++)
-            d[i] = op switch { 0 => a[i] + b[i], 1 => a[i] - b[i], 2 => a[i] * b[i], _ => a[i] / b[i] };
+            d[i] = op switch { 0 => a[i] + b[i], 1 => a[i] - b[i], 2 => a[i] * b[i], 4 => MathF.Min(a[i], b[i]), 5 => MathF.Max(a[i], b[i]), _ => a[i] / b[i] };
     }
 
     private static void VecScalar(ReadOnlySpan<float> a, Span<float> d, int n, float s, int op)
@@ -489,17 +489,17 @@ internal static unsafe partial class Ops
         for (; i + VL <= n; i += VL)
         {
             var va = Simd.VectorLoad(a, i);
-            var r = op switch { 0 => va + vs, 1 => va - vs, 2 => va * vs, _ => va / vs };
+            var r = op switch { 0 => va + vs, 1 => va - vs, 2 => va * vs, 4 => Vector.Min(va, vs), 5 => Vector.Max(va, vs), _ => va / vs };
             Simd.VectorStore(d, i, r);
         }
         for (; i < n; i++)
-            d[i] = op switch { 0 => a[i] + s, 1 => a[i] - s, 2 => a[i] * s, _ => a[i] / s };
+            d[i] = op switch { 0 => a[i] + s, 1 => a[i] - s, 2 => a[i] * s, 4 => MathF.Min(a[i], s), 5 => MathF.Max(a[i], s), _ => a[i] / s };
     }
 
     private static void VecScalarR(ReadOnlySpan<float> b, Span<float> d, int n, float s, int op)
     {
         for (int i = 0; i < n; i++)
-            d[i] = op == 1 ? s - b[i] : s / b[i];
+            d[i] = op switch { 1 => s - b[i], 4 => MathF.Min(s, b[i]), 5 => MathF.Max(s, b[i]), _ => s / b[i] };
     }
 
 
