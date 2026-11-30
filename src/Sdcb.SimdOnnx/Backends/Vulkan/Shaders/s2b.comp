@@ -1,0 +1,33 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// NHWC SpaceToBatch (dir 0): [n,h,w,c] -> [n*b*b, hs, ws, c], batch (img*b + i)*b + j holds pixels
+// (a*b + i, x*b + j), zeros past h / w; BatchToSpace (dir 1): the inverse, cropped to h, w.
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) writeonly buffer O { ET o[]; };
+
+layout(push_constant) uniform PC { uint total, c, h, w, b, hs, ws, dir; } p;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    if (i >= p.total) return;
+    uint ch = i % p.c, px = i / p.c;
+    if (p.dir == 0u)
+    {
+        uint bx = px % p.ws, r = px / p.ws;
+        uint a = r % p.hs, bi = r / p.hs;
+        uint j = bi % p.b, ii = (bi / p.b) % p.b, img = bi / (p.b * p.b);
+        uint y = a * p.b + ii, xx = bx * p.b + j;
+        o[i] = y < p.h && xx < p.w ? x[((img * p.h + y) * p.w + xx) * p.c + ch] : ET(0.0);
+    }
+    else
+    {
+        uint xx = px % p.w, r = px / p.w;
+        uint y = r % p.h, img = r / p.h;
+        uint bi = (img * p.b + y % p.b) * p.b + xx % p.b;
+        o[i] = x[((bi * p.hs + y / p.b) * p.ws + xx / p.b) * p.c + ch];
+    }
+}

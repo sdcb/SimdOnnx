@@ -187,7 +187,7 @@ internal sealed class FuseUpHeadPass : GraphPass
             {
                 int u = add.In[k], o = add.In[1 - k];
                 int ri = ctx.Producer(u);
-                if (ri < 0 || nodes[ri].Op != ExecOp.ResizeBilinear || nodes[ri].In.Length != 1) continue;
+                if (ri < 0 || nodes[ri].Op != ExecOp.ResizeBilinear || nodes[ri].In.Length != 1 || ((ResizeP)nodes[ri].P!).AlignCorners) continue;
                 if (ctx.Uses(u) != 1 || !ctx.SameShape(u, add.Out[0]) || !ctx.SameShape(o, add.Out[0]) || values[o].Buf < 0) continue;
                 int pi = ctx.Producer(o);
                 if (pi >= 0 && nodes[pi].Op == ExecOp.Relu && nodes[pi].In.Length == 1 && ctx.Uses(o) == 1

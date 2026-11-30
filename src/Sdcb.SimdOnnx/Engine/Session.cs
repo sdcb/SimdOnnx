@@ -248,7 +248,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                 var p = (ResizeP)n.P!;
                 Ops.ResizeBilinear(GetIn(n.In[0]), values[n.In[0]].PhysShape,
                     GetSpan(n.Out[0]), values[n.Out[0]].PhysShape, p.Scales,
-                    p.FuseRelu ? ActivationKind.Relu : ActivationKind.None);
+                    p.FuseRelu ? ActivationKind.Relu : ActivationKind.None, p.AlignCorners);
                 break;
             }
             case ExecOp.Pad:
@@ -291,6 +291,40 @@ internal sealed unsafe class InferenceSession : IDisposable
             case ExecOp.Copy:
                 GetIn(n.In[0]).CopyTo(GetSpan(n.Out[0]));
                 break;
+            case ExecOp.GridSample:
+            {
+                CValue x = values[n.In[0]], o = values[n.Out[0]];
+                int[] id4 = Layout.Identity(4);
+                bool nhwc = Layout.Equivalent(x.Shape, x.Layout ?? id4, Layout.Nhwc);
+                if (!Layout.Equivalent(o.Shape, o.Layout ?? id4, nhwc ? Layout.Nhwc : id4))
+                    throw new NotSupportedException($"GridSample '{n.Name}': input / output storage orders differ.");
+                if (values[n.In[1]].Layout is { } lg && !Layout.Equivalent(values[n.In[1]].Shape, lg, Layout.Identity(4)))
+                    throw new NotSupportedException($"GridSample '{n.Name}': permuted grid.");
+                int[] s = x.Shape;
+                Sample.GridSample(GetIn(n.In[0]), s[0], s[1], s[2], s[3], GetIn(n.In[1]),
+                    GetSpan(n.Out[0]), o.Shape[2], o.Shape[3], (GridSampleP)n.P!, nhwc);
+                break;
+            }
+            case ExecOp.SpaceToBatch or ExecOp.BatchToSpace:
+            {
+                bool toBatch = n.Op == ExecOp.SpaceToBatch;
+                CValue sv = values[toBatch ? n.In[0] : n.Out[0]];
+                int[] s4 = sv.Shape;
+                bool nhwc = sv.Layout is { } sl && !Layout.Equivalent(s4, sl, Layout.Identity(4));
+                Sample.SpaceBatch(GetIn(n.In[0]), GetSpan(n.Out[0]), s4[0], s4[1], s4[2], s4[3],
+                    ((BlockP)n.P!).Block, nhwc, toBatch);
+                break;
+            }
+            case ExecOp.PRelu:
+            {
+                CValue x = values[n.In[0]];
+                int[] l = x.Layout ?? Layout.Identity(x.Shape.Length);
+                int[] ps = x.PhysShape;
+                int inner = 1;
+                for (int k = Array.IndexOf(l, 1) + 1; k < ps.Length; k++) inner *= ps[k];
+                Sample.PRelu(GetIn(n.In[0]), GetSpan(n.Out[0]), ((PReluP)n.P!).Slope, inner);
+                break;
+            }
             case ExecOp.Ext:
                 n.Ext!.RunCpu(this, n);
                 break;
@@ -363,7 +397,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                 for (int b = 0; b < i[0]; b++)
                     Nhwc.ResizeBilinear(Img(n.In[0], b, i[0]), i[1], i[2], i[3], ImgOut(n.Out[0], b, i[0]), o[1], o[2],
                         p.Scales[2], p.Scales[3], p.FuseRelu ? ActivationKind.Relu : ActivationKind.None,
-                        n.In.Length > 1 ? Img(n.In[1], b, i[0]) : default, p.AddRelu);
+                        n.In.Length > 1 ? Img(n.In[1], b, i[0]) : default, p.AddRelu, p.AlignCorners);
                 return true;
             }
             case ExecOp.Pad:

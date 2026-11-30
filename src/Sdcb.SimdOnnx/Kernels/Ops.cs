@@ -23,6 +23,16 @@ internal static unsafe partial class Ops
         if (!add.IsEmpty && add.Length != dst.Length)
             throw new NotSupportedException(
                 $"conv residual addend has {add.Length} elems, expected {dst.Length}.");
+        if (inShape[0] > 1)
+        {
+            // the kernels below address one image
+            int[] i1 = [1, inShape[1], inShape[2], inShape[3]], o1 = [1, outShape[1], outShape[2], outShape[3]];
+            int inImg = inShape[1] * inShape[2] * inShape[3], outImg = outShape[1] * outShape[2] * outShape[3];
+            for (int b = 0; b < inShape[0]; b++)
+                Conv(src.Slice(b * inImg, inImg), i1, w, wShape, bias, dst.Slice(b * outImg, outImg), o1, p,
+                    add.IsEmpty ? add : add.Slice(b * outImg, outImg));
+            return;
+        }
         if (!add.IsEmpty)
         {
             // activation must run after the residual add: conv without act, then fused add+act
@@ -44,6 +54,12 @@ internal static unsafe partial class Ops
         int group = p.Group;
 
         bool symmetricPad = pt == pb && pl == pr;
+        if (p.Dilations.Any(d => d != 1))
+        {
+            ConvScalar(src, ic, ih, iw, w, bias, dst, oc, oh, ow, kh, kw, sh, sw,
+                pt, pl, group, p.PadMode, p.PadValue, p.Act, p.Dilations[0], p.Dilations[1]);
+            return;
+        }
         if (Avx2.IsSupported && Fma.IsSupported)
         {
             if (group > 1 && group == ic)
@@ -128,7 +144,7 @@ internal static unsafe partial class Ops
         ReadOnlySpan<float> w, ReadOnlySpan<float> bias,
         Span<float> dst, int oc, int oh, int ow, int kh, int kw,
         int sh, int sw, int pt, int pl, int group,
-        PadMode padMode, float padValue, ActivationKind act)
+        PadMode padMode, float padValue, ActivationKind act, int dh = 1, int dw = 1)
     {
         int icg = ic / group, ocg = oc / group;
         for (int g = 0; g < group; g++)
@@ -140,7 +156,7 @@ internal static unsafe partial class Ops
             for (int c = g * icg; c < (g + 1) * icg; c++)
             for (int ky = 0; ky < kh; ky++)
             {
-                int sy = y * sh + ky - pt;
+                int sy = y * sh + ky * dh - pt;
                 if ((uint)sy >= (uint)ih)
                 {
                     if (padMode == PadMode.Reflect) sy = Reflect(sy, ih);
@@ -148,7 +164,7 @@ internal static unsafe partial class Ops
                 }
                 for (int kx = 0; kx < kw; kx++)
                 {
-                    int sx = x * sw + kx - pl;
+                    int sx = x * sw + kx * dw - pl;
                     if ((uint)sx >= (uint)iw)
                     {
                         if (padMode == PadMode.Reflect) sx = Reflect(sx, iw);
@@ -691,7 +707,7 @@ internal static unsafe partial class Ops
     // bilinear, half_pixel, per-axis scale (NCHW; only spatial dims scale != 1)
     public static void ResizeBilinear(ReadOnlySpan<float> src, int[] inShape,
         Span<float> dst, int[] outShape, float[] scales,
-        ActivationKind act = ActivationKind.None)
+        ActivationKind act = ActivationKind.None, bool alignCorners = false)
     {
         int c = inShape[1], ih = inShape[2], iw = inShape[3];
         int oh = outShape[2], ow = outShape[3];
@@ -699,24 +715,10 @@ internal static unsafe partial class Ops
         // precompute row/col src indices + lerp weights
         int[] y0 = new int[oh], y1 = new int[oh];
         float[] wy = new float[oh];
-        for (int y = 0; y < oh; y++)
-        {
-            float fy = (y + 0.5f) / sy - 0.5f;
-            float fl = MathF.Floor(fy);
-            y0[y] = Math.Clamp((int)fl, 0, ih - 1);
-            y1[y] = Math.Clamp((int)fl + 1, 0, ih - 1);
-            wy[y] = fy - fl;
-        }
+        Nhwc.ResizeAxis(oh, ih, sy, y0, y1, wy, alignCorners);
         int[] x0 = new int[ow], x1 = new int[ow];
         float[] wx = new float[ow];
-        for (int x = 0; x < ow; x++)
-        {
-            float fx = (x + 0.5f) / sx - 0.5f;
-            float fl = MathF.Floor(fx);
-            x0[x] = Math.Clamp((int)fl, 0, iw - 1);
-            x1[x] = Math.Clamp((int)fl + 1, 0, iw - 1);
-            wx[x] = fx - fl;
-        }
+        Nhwc.ResizeAxis(ow, iw, sx, x0, x1, wx, alignCorners);
         if (Avx2.IsSupported && Fma.IsSupported && oh * ow >= 8192)
         {
             Avx2Kernels.Bilinear(src, c, ih, iw, dst, oh, ow, y0, y1, wy, x0, x1, wx, act);
@@ -759,6 +761,7 @@ internal static unsafe partial class Ops
             int sy = y - pt;
             if ((uint)sy < (uint)ih) mapY[y] = sy;
             else if (p.Mode == PadMode.Reflect) mapY[y] = Reflect(sy, ih);
+            else if (p.Mode == PadMode.Edge) mapY[y] = Math.Clamp(sy, 0, ih - 1);
             else mapY[y] = -1;
         }
         for (int x = 0; x < ow; x++)
@@ -766,6 +769,7 @@ internal static unsafe partial class Ops
             int sx = x - pl;
             if ((uint)sx < (uint)iw) mapX[x] = sx;
             else if (p.Mode == PadMode.Reflect) mapX[x] = Reflect(sx, iw);
+            else if (p.Mode == PadMode.Edge) mapX[x] = Math.Clamp(sx, 0, iw - 1);
             else mapX[x] = -1;
         }
         if (Avx2.IsSupported && Fma.IsSupported && oh * ow >= 4096)

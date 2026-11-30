@@ -800,12 +800,13 @@ internal sealed class VkGraphModel : IDisposable
                 bool hasAdd = n.In.Length > 1;
                 if (hasAdd) RequireNhwc(n.In[1]);
                 int[] si = nhwcIn(0), so = nhwcOut();
-                uint flags = (p.FuseRelu ? 1u : 0u) | (hasAdd ? 2u : 0u) | (p.AddRelu ? 4u : 0u);
+                uint flags = (p.FuseRelu ? 1u : 0u) | (hasAdd ? 2u : 0u) | (p.AddRelu ? 4u : 0u) | (p.AlignCorners ? 8u : 0u);
                 bool v4 = Vec4 && si[3] % 4 == 0;
+                (uint bx, uint by) = G2((uint)so[1] * (uint)so[2] * (uint)so[3] / (v4 ? 4u : 1u));
                 output.Add(ND(v4 ? "bilinear4" : "bilinear", [Bind(n.In[0]), hasAdd ? Bind(n.In[1]) : B(-1), Bind(n.Out[0])],
                     PcOfF([(uint)si[3], (uint)si[1], (uint)si[2], (uint)so[1], (uint)so[2], flags],
                         p.Scales[2], p.Scales[3]),
-                    G((uint)so[1] * (uint)so[2] * (uint)so[3] / (v4 ? 4u : 1u)), name: "bilinear"));
+                    bx, by, name: "bilinear"));
                 break;
             }
 
@@ -821,7 +822,7 @@ internal sealed class VkGraphModel : IDisposable
                 for (int d = 0; d < 4; d++) pb4[d] = p.Pads[l[d]];
                 output.Add(ND("pad", [Bind(n.In[0]), Bind(n.Out[0])],
                     PcOfF(U(id4[0], id4[1], id4[2], id4[3], od4[0], od4[1], od4[2], od4[3],
-                        pb4[0], pb4[1], pb4[2], pb4[3], p.Mode == PadMode.Reflect ? 1 : 0),
+                        pb4[0], pb4[1], pb4[2], pb4[3], p.Mode switch { PadMode.Reflect => 1, PadMode.Edge => 2, _ => 0 }),
                         p.Value),
                     G((uint)V[n.Out[0]].ElementCount)));
                 break;
@@ -988,6 +989,46 @@ internal sealed class VkGraphModel : IDisposable
                 output.Add(ND(D <= 32 && DV <= 32 ? "attn" : "attn_d64",
                     [Bind(n.In[0]), Bind(n.In[1]), Bind(n.In[2]), Bind(n.Out[0])],
                     PcOfF([.. pc], p.Scale), (T + 63) / 64, N * H, name: "attn"));
+                break;
+            }
+
+            case ExecOp.GridSample:
+            {
+                var p = (GridSampleP)n.P!;
+                RequireNhwc(n.In[0]); RequireNhwc(n.Out[0]);
+                CValue gv = V[n.In[1]];
+                if (gv.Layout is { } gl && !Engine.Layout.Equivalent(gv.Shape, gl, Engine.Layout.Identity(4)))
+                    throw new NotSupportedException("Vulkan GridSample: permuted grid");
+                int[] si = nhwcIn(0), so = nhwcOut();
+                uint flags = (p.Nearest ? 1u : 0u) | (p.Border ? 2u : 0u) | (p.AlignCorners ? 4u : 0u);
+                (uint gx, uint gy) = G2((uint)nOut());
+                output.Add(ND("gridsample", [Bind(n.In[0]), Bind(n.In[1]), Bind(n.Out[0])],
+                    PcOf((uint)si[0], (uint)si[3], (uint)si[1], (uint)si[2], (uint)so[1], (uint)so[2], flags), gx, gy));
+                break;
+            }
+
+            case ExecOp.SpaceToBatch or ExecOp.BatchToSpace:
+            {
+                bool toBatch = n.Op == ExecOp.SpaceToBatch;
+                RequireNhwc(n.In[0]); RequireNhwc(n.Out[0]);
+                int[] sp = toBatch ? nhwcIn(0) : nhwcOut(), bt = toBatch ? nhwcOut() : nhwcIn(0);
+                (uint sx, uint sy) = G2((uint)nOut());
+                output.Add(ND("s2b", [Bind(n.In[0]), Bind(n.Out[0])],
+                    PcOf((uint)nOut(), (uint)sp[3], (uint)sp[1], (uint)sp[2], (uint)((BlockP)n.P!).Block,
+                        (uint)bt[1], (uint)bt[2], toBatch ? 0u : 1u), sx, sy));
+                break;
+            }
+
+            case ExecOp.PRelu:
+            {
+                CValue x = V[n.In[0]];
+                int[] l = x.Layout ?? Engine.Layout.Identity(x.Shape.Length);
+                int[] ps = x.PhysShape;
+                uint inner = 1;
+                for (int k = Array.IndexOf(l, 1) + 1; k < ps.Length; k++) inner *= (uint)ps[k];
+                (uint ux, uint uy) = G2((uint)nOut());
+                output.Add(ND("prelu", [Bind(n.In[0]), Bind(n.In[1]), Bind(n.Out[0])],
+                    PcOf((uint)nOut(), (uint)x.Shape[1], inner), ux, uy));
                 break;
             }
 

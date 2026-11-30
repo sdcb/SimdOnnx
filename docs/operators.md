@@ -10,7 +10,7 @@ How to read it:
 
 | | tests | pass (NCHW) | pass (NHWC) |
 |---|---:|---:|---:|
-| all | 1098 | 153 | 152 |
+| all | 1098 | 167 | 166 |
 | skipped (dtype) | 667 | | |
 
 ## Single-op tests
@@ -66,7 +66,7 @@ How to read it:
 | Gemm | 11 | 8 | 8 | unsupported Gemm '': alpha != 1. |
 | GlobalAveragePool | 2 | 2 | 2 |  |
 | GlobalMaxPool | 2 | 0 | 0 | unsupported Op 'GlobalMaxPool' not supported (node ''). |
-| GridSample | 18 | 0 | 0 | unsupported Op 'GridSample' not supported (node ''). |
+| GridSample | 18 | 10 | 10 | unsupported GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]). |
 | GroupNormalization | 2 | 0 | 0 | unsupported Op 'GroupNormalization' not supported (node ''). |
 | HardSigmoid | 3 | 3 | 3 |  |
 | HardSwish | 1 | 0 | 0 | unsupported Op 'HardSwish' not supported (node ''). |
@@ -97,7 +97,7 @@ How to read it:
 | NegativeLogLikelihoodLoss | 18 | 0 | 0 | unsupported Op 'NegativeLogLikelihoodLoss' not supported (node ''). |
 | OneHot | 2 | 0 | 0 | unsupported Op 'OneHot' not supported (node ''). |
 | OptionalGetElement | 3 | 0 | 0 | unsupported Op 'OptionalGetElement' not supported (node ''). |
-| PRelu | 2 | 0 | 0 | unsupported Op 'PRelu' not supported (node ''). |
+| PRelu | 2 | 2 | 2 |  |
 | Pad | 3 | 1 | 1 | unsupported Pad '': axes input. |
 | Pow | 6 | 1 | 1 | unsupported Pow '': only a constant exponent of 2. |
 | RMSNormalization | 19 | 0 | 0 | unsupported Op 'RMSNormalization' not supported (node ''). |
@@ -116,7 +116,7 @@ How to read it:
 | ReduceSumSquare | 9 | 0 | 0 | unsupported Op 'ReduceSumSquare' not supported (node ''). |
 | Relu | 1 | 1 | 1 |  |
 | Reshape | 10 | 10 | 9 |  |
-| Resize | 39 | 2 | 2 | unsupported Resize '': antialias / axes. |
+| Resize | 39 | 4 | 4 | unsupported Resize '': antialias / axes. |
 | ReverseSequence | 2 | 0 | 0 | unsupported Op 'ReverseSequence' not supported (node ''). |
 | RoiAlign | 3 | 0 | 0 | unsupported Op 'RoiAlign' not supported (node ''). |
 | RotaryEmbedding | 8 | 0 | 0 | unsupported Op 'RotaryEmbedding' not supported (node ''). |

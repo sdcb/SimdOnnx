@@ -14,6 +14,57 @@ internal static class OnnxRewrites
         HashSet<string> outputs = new(g.Outputs.Select(o => o.Name), StringComparer.Ordinal);
         FoldConvBatchNorm(g.Nodes, init, outputs);
         MergeParallelConvBranches(g.Nodes, init, outputs);
+        CollapseUnitAxisPad(g.Nodes, init, outputs);
+    }
+
+    /// <summary>
+    /// Unsqueeze(axes) → Pad (no padding on those axes) → Squeeze(same axes) becomes one Pad of the
+    /// original rank: paddle2onnx lowers a 2-D <c>pad2d</c> on NCHW to a 5-D <c>pad3d</c> this way (UVDoc).
+    /// </summary>
+    private static void CollapseUnitAxisPad(List<OnnxNodeData> nodes, Dictionary<string, OnnxTensorData> init, HashSet<string> graphOutputs)
+    {
+        var producer = new Dictionary<string, OnnxNodeData>(StringComparer.Ordinal);
+        foreach (OnnxNodeData n in nodes)
+            foreach (string o in n.Outputs) if (o.Length != 0) producer[o] = n;
+        var consumers = Consumers(nodes);
+        var removed = new HashSet<OnnxNodeData>();
+        foreach (OnnxNodeData pad in nodes)
+        {
+            if (pad.OpType != "Pad" || pad.Outputs.Count != 1 || pad.Inputs.Count is < 2 or > 3) continue;
+            if (!init.TryGetValue(pad.Inputs[1], out OnnxTensorData? pt) || pt.DataType != OnnxTensorData.TypeInt64) continue;
+            if (!producer.TryGetValue(pad.Inputs[0], out OnnxNodeData? un) || un.OpType != "Unsqueeze" || removed.Contains(un)) continue;
+            if (consumers.GetValueOrDefault(pad.Inputs[0]) != 1 || graphOutputs.Contains(pad.Inputs[0]) || graphOutputs.Contains(pad.Outputs[0])) continue;
+            OnnxNodeData? sq = nodes.FirstOrDefault(m => m.OpType == "Squeeze" && m.Inputs.Count > 0 && m.Inputs[0] == pad.Outputs[0]);
+            if (sq is null || consumers.GetValueOrDefault(pad.Outputs[0]) != 1) continue;
+            long[]? ua = ConstAxes(un, init), sa = ConstAxes(sq, init);
+            long[] pads = pt.AsInt64s();
+            int rank = pads.Length / 2;
+            if (ua is null || sa is null || pads.Length != 2 * rank || rank < 2) continue;
+            long[] un0 = [.. ua.Select(a => a < 0 ? a + rank : a).OrderBy(a => a)];
+            long[] sq0 = [.. sa.Select(a => a < 0 ? a + rank : a).OrderBy(a => a)];
+            if (!un0.SequenceEqual(sq0) || un0.Any(a => a < 0 || a >= rank || pads[a] != 0 || pads[a + rank] != 0)) continue;
+            var keep = Enumerable.Range(0, rank).Where(d => Array.IndexOf(un0, (long)d) < 0).ToArray();
+            long[] np = [.. keep.Select(d => pads[d]), .. keep.Select(d => pads[d + rank])];
+            OnnxTensorData t = new() { Name = Unique(pad.Inputs[1] + "__collapsed", init), DataType = OnnxTensorData.TypeInt64 };
+            t.Dims.Add(np.Length);
+            t.Int64Data.AddRange(np);
+            init[t.Name] = t;
+            pad.Inputs[0] = un.Inputs[0];
+            pad.Inputs[1] = t.Name;
+            pad.Outputs[0] = sq.Outputs[0];
+            removed.Add(un);
+            removed.Add(sq);
+        }
+        nodes.RemoveAll(removed.Contains);
+    }
+
+    private static long[]? ConstAxes(OnnxNodeData n, Dictionary<string, OnnxTensorData> init)
+    {
+        if (n.Inputs.Count > 1 && n.Inputs[1].Length > 0)
+            return init.TryGetValue(n.Inputs[1], out OnnxTensorData? t) && t.DataType == OnnxTensorData.TypeInt64
+                ? t.AsInt64s() : null;
+        long[] a = n.IntsAttr("axes");
+        return a.Length > 0 ? a : null;
     }
 
     private static void ConstantsToInitializers(OnnxGraphData g, Dictionary<string, OnnxTensorData> init)
