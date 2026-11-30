@@ -291,7 +291,58 @@ public class SampleOpTests
         Assert.Equal(Run(m4), Run(m5));
     }
 
+    private static byte[] DilatedModel(int pad3)
+    {
+        // UVDoc-like: 5x5 dilation 3 ("same" when pad3 = 6) and 3x3 dilation 2, each + Relu
+        var rng = new Random(13);
+        int c = 8;
+        return new OnnxBuilder().Input("x", 1, c, 17, 13)
+            .Init("W1", Rand(rng, c * c * 25, 0.2f), c, c, 5, 5).Init("B1", Rand(rng, c, 0.3f), c)
+            .Init("W2", Rand(rng, c * c * 9, 0.3f), c, c, 3, 3)
+            .Node("Conv", ["x", "W1", "B1"], ["c1"], ("kernel_shape", new[] { 5, 5 }), ("dilations", new[] { 3, 3 }),
+                ("pads", new[] { pad3, pad3, pad3, pad3 }))
+            .Node("Relu", ["c1"], ["r1"])
+            .Node("Conv", ["r1", "W2"], ["c2"], ("kernel_shape", new[] { 3, 3 }), ("dilations", new[] { 2, 2 }), ("pads", new[] { 2, 2, 2, 2 }))
+            .Node("Relu", ["c2"], ["y"])
+            .Output("y").Build();
+    }
+
+    [Fact]
+    public void DilatedConv_NativeAndDecomposedAgree()
+    {
+        foreach (int pad3 in new[] { 6, 0 })
+        {
+            OnnxModel m = OnnxModel.Load(DilatedModel(pad3));
+            int[] shape = [1, 8, 17, 13];
+            // NCHW CPU plans (and GPU plans) decompose the "same" convs; channels-last CPU runs them natively
+            ExecPlan nchw = GraphCompiler.Compile(m, shape, new CompileOptions(Nhwc: false));
+            Assert.Equal(pad3 == 6 ? 2 : 1, nchw.Nodes.Count(x => x.Op == ExecOp.SpaceToBatch));
+            Assert.DoesNotContain(nchw.Nodes, x => x.Op == ExecOp.Relu);
+            Assert.DoesNotContain(GraphCompiler.Compile(m, shape).Nodes, x => x.Op == ExecOp.SpaceToBatch);
+            float[] x = Rand(new Random(3), 8 * 17 * 13, 1f);
+            float[] Run(CompileOptions o)
+            {
+                using var s = new InferenceSession(GraphCompiler.Compile(m, shape, o));
+                x.CopyTo(s.Input);
+                s.Run();
+                return s.Output.ToArray();
+            }
+            float[] a = Run(new CompileOptions(Nhwc: true)), b = Run(new CompileOptions(Nhwc: false)),
+                r = Run(new CompileOptions(Nhwc: false, Fuse: false));
+            for (int i = 0; i < a.Length; i++)
+            {
+                Assert.True(Math.Abs(a[i] - b[i]) <= 1e-4f, $"pad{pad3} [{i}] nhwc {a[i]} vs nchw {b[i]}");
+                Assert.True(Math.Abs(a[i] - r[i]) <= 1e-4f, $"pad{pad3} [{i}] nhwc {a[i]} vs unfused {r[i]}");
+            }
+        }
+    }
+
 #if !NETFRAMEWORK
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void DilatedConv_MatchesCpu(string backend) =>
+        Check(backend, OnnxModel.Load(DilatedModel(6)), [1, 8, 17, 13], "dilated conv");
+
     // ---- GPU vs CPU ----
 
     private static void Check(string backend, OnnxModel m, int[] shape, string what)
