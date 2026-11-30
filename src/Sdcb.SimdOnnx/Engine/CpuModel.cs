@@ -151,6 +151,20 @@ internal sealed unsafe class CpuSession : IDisposable
     /// or channels-last with <see cref="CompileOptions.PhysicalIo"/>).</summary>
     public Span<float> Input => _arena == 0 ? [] : new Span<float>((float*)_arena, _volume);
 
+    /// <summary>Number of graph inputs (<see cref="GetInput(int)"/>); 1 for OCR models, PaddleX layout
+    /// models also take <c>im_shape</c> / <c>scale_factor</c>.</summary>
+    public int InputCount => Bind(null).InputCount;
+
+    /// <summary>The writable window of graph input <paramref name="index"/> (graph order; 0 is
+    /// <see cref="Input"/>), bound for the current shape.</summary>
+    public Span<float> GetInput(int index) => Bind(null).GetInput(index);
+
+    /// <summary>Logical shape of graph input <paramref name="index"/> for the current shape.</summary>
+    public int[] GetInputShape(int index) => Bind(null).GetInputShape(index);
+
+    /// <summary>Name of graph input <paramref name="index"/>.</summary>
+    public string GetInputName(int index) => Bind(null).GetInputName(index);
+
     /// <summary>Binds <paramref name="inputShape"/> (no-op when already bound). The input buffer keeps
     /// what was written to it when the arena has to grow later.</summary>
     public void Reshape(ReadOnlySpan<int> inputShape) => Reshape(inputShape, prepare: null);
