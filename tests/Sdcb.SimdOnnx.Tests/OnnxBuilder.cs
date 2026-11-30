@@ -15,6 +15,20 @@ internal sealed class OnnxBuilder
     public OnnxBuilder Opset(int version) { _opset = version; return this; }
 
     public OnnxBuilder Input(string name, params int[] shape) { _inputs.Add(ValueInfo(name, shape)); return this; }
+    /// <summary>A graph input of ONNX element type <paramref name="elemType"/> (7 int64, 9 bool; subgraph inputs).</summary>
+    public OnnxBuilder InputT(string name, int elemType, params int[] shape) { _inputs.Add(ValueInfo(name, shape, elemType)); return this; }
+
+    /// <summary>A bool initializer (raw bytes).</summary>
+    public OnnxBuilder InitBool(string name, bool[] data, params int[] dims)
+    {
+        var t = new Pb();
+        foreach (int d in dims) t.Varint(1, (ulong)d);
+        t.Varint(2, 9);                      // BOOL
+        t.String(8, name);
+        t.Bytes(9, data.Select(b => b ? (byte)1 : (byte)0).ToArray());
+        _inits.Add(t.ToArray());
+        return this;
+    }
     public OnnxBuilder Output(string name) { _outputs.Add(ValueInfo(name, null)); return this; }
 
     public OnnxBuilder Init(string name, float[] data, params int[] dims)
@@ -60,6 +74,7 @@ internal sealed class OnnxBuilder
                 case int i: a.Varint(3, (ulong)(long)i); a.Varint(20, 2); break;
                 case int[] ints: foreach (int v in ints) a.Varint(8, (ulong)(long)v); a.Varint(20, 7); break;
                 case string str: a.String(4, str); a.Varint(20, 3); break;
+                case OnnxBuilder sub: a.Message(6, sub.BuildGraph()); a.Varint(20, 5); break;   // GRAPH
                 default: throw new ArgumentException(name);
             }
             n.Message(5, a.ToArray());
@@ -68,7 +83,8 @@ internal sealed class OnnxBuilder
         return this;
     }
 
-    public byte[] Build()
+    /// <summary>The GraphProto alone (a subgraph attribute's value).</summary>
+    public byte[] BuildGraph()
     {
         var g = new Pb();
         foreach (byte[] n in _nodes) g.Message(1, n);
@@ -76,20 +92,26 @@ internal sealed class OnnxBuilder
         foreach (byte[] t in _inits) g.Message(5, t);
         foreach (byte[] v in _inputs) g.Message(11, v);
         foreach (byte[] v in _outputs) g.Message(12, v);
+        return g.ToArray();
+    }
+
+    public byte[] Build()
+    {
+        byte[] graph = BuildGraph();
         var opset = new Pb();
         opset.String(1, "");
         opset.Varint(2, (ulong)_opset);
         var m = new Pb();
         m.Varint(1, 8);
-        m.Message(7, g.ToArray());
+        m.Message(7, graph);
         m.Message(8, opset.ToArray());
         return m.ToArray();
     }
 
-    private static byte[] ValueInfo(string name, int[]? shape)
+    private static byte[] ValueInfo(string name, int[]? shape, int elemType = 1)
     {
         var tensor = new Pb();
-        tensor.Varint(1, 1);                 // FLOAT
+        tensor.Varint(1, (ulong)elemType);   // FLOAT unless given
         if (shape is not null)
         {
             var sh = new Pb();

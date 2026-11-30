@@ -1479,6 +1479,10 @@ internal static partial class GraphCompiler
                     if (b >= 0) def[b] = Math.Min(def[b], ni);
                 }
             }
+            // an output nobody reads (a loop's counter consumed only at compile time) still lives through the node
+            // that writes it: it must not share space with that node's other outputs
+            for (int b = 0; b < bufCount; b++)
+                if (def[b] != int.MaxValue && use[b] < def[b]) use[b] = def[b];
             int inputBuf = values[inputValue].Buf;
             int outputBuf = values[outputValue].Buf;
             // inputs, in input order, are placed first and back to back: GPU sessions stage them as one region
