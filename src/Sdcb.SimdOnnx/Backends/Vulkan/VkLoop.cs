@@ -55,7 +55,6 @@ internal sealed unsafe class VkLoopExec
         if (_p.Body is not { } body) throw new NotSupportedException("Vulkan: a loop without device work is not supported here.");
         _body = body;
         if (!_dev.PushDescriptors) throw new NotSupportedException("Vulkan: loops need VK_KHR_push_descriptor.");
-        if (_p.DeviceCarried > 0) { }
         if (_p.MaxTrips < 0) throw new NotSupportedException($"Loop '{node.Name}': unbounded trip count.");
         _bodyGraph = session.Graph.BodyGraph(node, _p);
         _es = _bodyGraph.Es;

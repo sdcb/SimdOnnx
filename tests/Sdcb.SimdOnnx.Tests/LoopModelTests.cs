@@ -59,34 +59,6 @@ public class LoopModelTests(ITestOutputHelper log)
         }
     }
 
-    [SkippableFact]
-    public void Dump()
-    {
-        string? dir = Environment.GetEnvironmentVariable("SIMDONNX_LOOP_REF");
-        Skip.If(string.IsNullOrEmpty(dir) || !Directory.Exists(dir), "SIMDONNX_LOOP_REF not set");
-        OnnxModel m = OnnxModel.Load(Path.Combine(dir!, "model.onnx"));
-        ExecPlan plan = GraphCompiler.Compile(m, [1, 3, 488, 488]);
-        foreach (ExecNode n in plan.Nodes)
-        {
-            if (n.Op != ExecOp.Loop) { if (n.Op == ExecOp.Softmax) log.WriteLine($"outer softmax {n.Name} in={string.Join('x', plan.Values[n.In[0]].Shape)}"); continue; }
-            ExecPlan b = ((LoopP)n.P!).Body!;
-            foreach (ExecNode bd in b.Nodes)
-                if (bd.Op == ExecOp.Softmax)
-                {
-                    int v = bd.In[0];
-                    for (int depth = 0; depth < 8 && v >= 0; depth++)
-                    {
-                        CValue cv = b.Values[v];
-                        log.WriteLine($"   v{v} '{cv.Name}' shape={string.Join('x', cv.Shape)} layout={Engine.Layout.Str(cv.Layout ?? [])} alias={cv.AliasOf} buf={cv.Buf}");
-                        ExecNode? prod = b.Nodes.FirstOrDefault(x => x.Out.Contains(v));
-                        if (prod is null) { v = cv.AliasOf; continue; }
-                        log.WriteLine($"      <- {prod.Op} '{prod.Name}' in=[{string.Join(",", prod.In)}]");
-                        v = cv.AliasOf >= 0 ? cv.AliasOf : prod.In[0];
-                    }
-                }
-        }
-    }
-
     private static float[] Read(string f) => MemoryMarshal.Cast<byte, float>(File.ReadAllBytes(f)).ToArray();
 
     private static Func<(float[] Data, int[] Shape)[]>? Runner(string backend, OnnxModel m, int[] shape, float[] x)
