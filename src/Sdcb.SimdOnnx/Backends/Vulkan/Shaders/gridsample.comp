@@ -1,0 +1,66 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "et.glsl"
+// ONNX GridSample (2-D): x NHWC [N,H,W,C] sampled at grid [N,Ho,Wo,2] (x, y in [-1, 1]) -> NHWC [N,Ho,Wo,C].
+// flags: bit0 nearest (else bilinear), bit1 border padding (else zeros), bit2 align_corners.
+layout(local_size_x = 256) in;
+
+layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
+layout(set = 0, binding = 1) readonly buffer GR { ET g[]; };
+layout(set = 0, binding = 2) writeonly buffer O { ET o[]; };
+
+layout(push_constant) uniform PC { uint n, c, ih, iw, oh, ow, flags; } p;
+
+float unnorm(float v, uint size)
+{
+    return (p.flags & 4u) != 0u ? (v + 1.0) * 0.5 * float(size - 1u) : ((v + 1.0) * float(size) - 1.0) * 0.5;
+}
+
+float tap(uint base, int yy, int xx, uint ch)
+{
+    if (yy < 0 || xx < 0 || yy >= int(p.ih) || xx >= int(p.iw)) return 0.0;
+    return float(x[base + (uint(yy) * p.iw + uint(xx)) * p.c + ch]);
+}
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * gl_NumWorkGroups.x * 256u;
+    uint total = p.n * p.oh * p.ow * p.c;
+    if (i >= total) return;
+    uint ch = i % p.c, px = i / p.c;          // px = (b * oh + oy) * ow + ox
+    uint b = px / (p.oh * p.ow);
+    float gx = float(g[2u * px]), gy = float(g[2u * px + 1u]);
+    float fx = unnorm(gx, p.iw), fy = unnorm(gy, p.ih);
+    bool border = (p.flags & 2u) != 0u;
+    if (border)
+    {
+        fx = clamp(fx, 0.0, float(p.iw - 1u));
+        fy = clamp(fy, 0.0, float(p.ih - 1u));
+    }
+    uint base = b * p.ih * p.iw * p.c;
+    float v;
+    if ((p.flags & 1u) != 0u)
+    {
+        v = tap(base, int(roundEven(fy)), int(roundEven(fx)), ch);
+    }
+    else if (!(fx > -2.0 && fx < float(p.iw) + 1.0 && fy > -2.0 && fy < float(p.ih) + 1.0))
+    {
+        v = 0.0;
+    }
+    else
+    {
+        float x0f = floor(fx), y0f = floor(fy);
+        float dx = fx - x0f, dy = fy - y0f;
+        int x0 = int(x0f), y0 = int(y0f);
+        int x1 = x0 + 1, y1 = y0 + 1;
+        if (border)
+        {
+            // clamped coordinates: an out-of-range neighbour carries weight 0, read it clamped
+            x1 = min(x1, int(p.iw) - 1);
+            y1 = min(y1, int(p.ih) - 1);
+        }
+        v = (1.0 - dy) * ((1.0 - dx) * tap(base, y0, x0, ch) + dx * tap(base, y0, x1, ch))
+            + dy * ((1.0 - dx) * tap(base, y1, x0, ch) + dx * tap(base, y1, x1, ch));
+    }
+    o[i] = ET(v);
+}

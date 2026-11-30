@@ -105,13 +105,14 @@ public class AttributeTests
     }
 
     [Fact]
-    public void Resize_Linear_AlignCorners_IsRefused()
+    public void Resize_Linear_Asymmetric_IsRefused()
     {
+        // align_corners is implemented (SampleOpTests); other linear coordinate modes are refused
         byte[] m = new OnnxBuilder().Input("x", 1, 1, 4, 4).Init("roi", [], 0).Init("s", [1f, 1f, 2f, 2f], 4)
-            .Node("Resize", ["x", "roi", "s"], ["y"], ("mode", "linear"), ("coordinate_transformation_mode", "align_corners"))
+            .Node("Resize", ["x", "roi", "s"], ["y"], ("mode", "linear"), ("coordinate_transformation_mode", "asymmetric"))
             .Output("y").Build();
         var ex = Assert.Throws<NotSupportedException>(() => GraphCompiler.Compile(OnnxModel.Load(m), [1, 1, 4, 4]));
-        Assert.Contains("align_corners", ex.Message);
+        Assert.Contains("asymmetric", ex.Message);
     }
 
     // ---- bugs found by the ONNX node tests ----

@@ -203,8 +203,8 @@ internal sealed class LayoutPlanner
                 }
                 if (n.P is ConvP cp)
                 {
-                    if (cp.Dilations.Any(d => d != 1))
-                        throw new NotSupportedException($"layout: dilated Conv '{n.Name}'.");
+                    if (cp.Dilations.Any(d => d != 1) && cp.Group != 1)
+                        throw new NotSupportedException($"layout: dilated grouped Conv '{n.Name}'.");
                     if (cp.AddValue >= 0) cp.AddValue = Need(cp.AddValue, Layout.Nhwc);
                 }
                 Need(n, 0, Layout.Nhwc);
@@ -213,6 +213,20 @@ internal sealed class LayoutPlanner
                 SetOut(n, Layout.Nhwc);
                 break;
             }
+            case ExecOp.GridSample:
+                // channels-last input / output (the C values of one tap are contiguous), grid as given [N,Ho,Wo,2]
+                Need(n, 0, Layout.Nhwc);
+                Need(n, 1, Layout.Identity(4));
+                SetOut(n, Layout.Nhwc);
+                break;
+            case ExecOp.SpaceToBatch or ExecOp.BatchToSpace:
+                Need(n, 0, Layout.Nhwc);
+                SetOut(n, Layout.Nhwc);
+                break;
+            case ExecOp.PRelu:
+                // the kernel finds axis 1 in whatever layout the input has
+                SetOut(n, L(n.In[0]));
+                break;
             case ExecOp.ChannelGate:
                 Need(n, 0, Layout.Nhwc);
                 SetOut(n, Layout.Nhwc);

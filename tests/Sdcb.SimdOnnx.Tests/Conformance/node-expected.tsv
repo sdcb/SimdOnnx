@@ -760,24 +760,24 @@ test_greater_uint16	Greater	skip	output dtype 9	skip	output dtype 9
 test_greater_uint32	Greater	skip	output dtype 9	skip	output dtype 9
 test_greater_uint64	Greater	skip	output dtype 9	skip	output dtype 9
 test_greater_uint8	Greater	skip	output dtype 9	skip	output dtype 9
-test_gridsample	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_aligncorners_true	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_bicubic	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_bicubic_align_corners_0_additional_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_bicubic_align_corners_1_additional_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_bilinear	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_bilinear_align_corners_0_additional_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_bilinear_align_corners_1_additional_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_border_padding	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_nearest	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_nearest_align_corners_0_additional_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_nearest_align_corners_1_additional_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_reflection_padding	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_volumetric_bilinear_align_corners_0	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_volumetric_bilinear_align_corners_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_volumetric_nearest_align_corners_0	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_volumetric_nearest_align_corners_1	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
-test_gridsample_zeros_padding	GridSample	unsupported	Op 'GridSample' not supported (node '').	unsupported	Op 'GridSample' not supported (node '').
+test_gridsample	GridSample	pass		pass	
+test_gridsample_aligncorners_true	GridSample	pass		pass	
+test_gridsample_bicubic	GridSample	unsupported	GridSample '': mode 'cubic'.	unsupported	GridSample '': mode 'cubic'.
+test_gridsample_bicubic_align_corners_0_additional_1	GridSample	unsupported	GridSample '': mode 'cubic'.	unsupported	GridSample '': mode 'cubic'.
+test_gridsample_bicubic_align_corners_1_additional_1	GridSample	unsupported	GridSample '': mode 'cubic'.	unsupported	GridSample '': mode 'cubic'.
+test_gridsample_bilinear	GridSample	pass		pass	
+test_gridsample_bilinear_align_corners_0_additional_1	GridSample	pass		pass	
+test_gridsample_bilinear_align_corners_1_additional_1	GridSample	pass		pass	
+test_gridsample_border_padding	GridSample	pass		pass	
+test_gridsample_nearest	GridSample	pass		pass	
+test_gridsample_nearest_align_corners_0_additional_1	GridSample	pass		pass	
+test_gridsample_nearest_align_corners_1_additional_1	GridSample	pass		pass	
+test_gridsample_reflection_padding	GridSample	unsupported	GridSample '': padding_mode 'reflection'.	unsupported	GridSample '': padding_mode 'reflection'.
+test_gridsample_volumetric_bilinear_align_corners_0	GridSample	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).
+test_gridsample_volumetric_bilinear_align_corners_1	GridSample	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).
+test_gridsample_volumetric_nearest_align_corners_0	GridSample	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).
+test_gridsample_volumetric_nearest_align_corners_1	GridSample	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).	unsupported	GridSample '': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).
+test_gridsample_zeros_padding	GridSample	pass		pass	
 test_group_normalization_epsilon	GroupNormalization	unsupported	Op 'GroupNormalization' not supported (node '').	unsupported	Op 'GroupNormalization' not supported (node '').
 test_group_normalization_epsilon_expanded	(graph)	pass		pass	
 test_group_normalization_example	GroupNormalization	unsupported	Op 'GroupNormalization' not supported (node '').	unsupported	Op 'GroupNormalization' not supported (node '').
@@ -1171,9 +1171,9 @@ test_pow_types_int32_float32	Pow	skip	output dtype 6	skip	output dtype 6
 test_pow_types_int32_int32	Pow	skip	output dtype 6	skip	output dtype 6
 test_pow_types_int64_float32	Pow	skip	output dtype 7	skip	output dtype 7
 test_pow_types_int64_int64	Pow	skip	output dtype 7	skip	output dtype 7
-test_prelu_broadcast	PRelu	unsupported	Op 'PRelu' not supported (node '').	unsupported	Op 'PRelu' not supported (node '').
+test_prelu_broadcast	PRelu	pass		pass	
 test_prelu_broadcast_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
-test_prelu_example	PRelu	unsupported	Op 'PRelu' not supported (node '').	unsupported	Op 'PRelu' not supported (node '').
+test_prelu_example	PRelu	pass		pass	
 test_prelu_example_expanded	(graph)	unsupported	Op 'CastLike' not supported (node '').	unsupported	Op 'CastLike' not supported (node '').
 test_qlinearconv	QLinearConv	skip	output dtype 2	skip	output dtype 2
 test_qlinearmatmul_2D_int8_float16	QLinearMatMul	skip	output dtype 3	skip	output dtype 3
@@ -1359,7 +1359,7 @@ test_resize_downsample_scales_cubic_A_n0p5_exclude_outside	Resize	unsupported	Re
 test_resize_downsample_scales_cubic_align_corners	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
 test_resize_downsample_scales_cubic_antialias	Resize	unsupported	Resize '': antialias / axes.	unsupported	Resize '': antialias / axes.
 test_resize_downsample_scales_linear	Resize	pass-const		pass-const	
-test_resize_downsample_scales_linear_align_corners	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
+test_resize_downsample_scales_linear_align_corners	Resize	pass-const		pass-const	
 test_resize_downsample_scales_linear_antialias	Resize	unsupported	Resize '': antialias / axes.	unsupported	Resize '': antialias / axes.
 test_resize_downsample_scales_linear_half_pixel_symmetric	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
 test_resize_downsample_scales_nearest	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
@@ -1379,7 +1379,7 @@ test_resize_upsample_scales_cubic_A_n0p5_exclude_outside	Resize	unsupported	Resi
 test_resize_upsample_scales_cubic_align_corners	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
 test_resize_upsample_scales_cubic_asymmetric	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
 test_resize_upsample_scales_linear	Resize	pass-const		pass-const	
-test_resize_upsample_scales_linear_align_corners	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
+test_resize_upsample_scales_linear_align_corners	Resize	pass-const		pass-const	
 test_resize_upsample_scales_linear_half_pixel_symmetric	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
 test_resize_upsample_scales_nearest	Resize	unsupported	Resize '': non-constant scales.	unsupported	Resize '': non-constant scales.
 test_resize_upsample_scales_nearest_axes_2_3	Resize	unsupported	Resize '': antialias / axes.	unsupported	Resize '': antialias / axes.

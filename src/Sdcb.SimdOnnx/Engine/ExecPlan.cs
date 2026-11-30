@@ -41,11 +41,15 @@ internal enum ExecOp
     Where,           // out = cond != 0 ? x : y, broadcast over In = [cond, x, y]
     Unary,           // elementwise math (UnaryP: floor, ceil, round, trunc, abs, neg, exp, log, reciprocal, sign, not, ...)
     Reduce,          // sum / mean / max / min over one contiguous logical axis run, keepdims (ReduceP)
+    GridSample,      // [N,C,H,W] sampled at grid [N,Ho,Wo,2] (x, y in [-1, 1]) -> [N,C,Ho,Wo] (GridSampleP)
+    PRelu,           // x >= 0 ? x : slope[c] * x, per-channel constant slope (PReluP)
+    SpaceToBatch,    // [N,C,H,W] -> [N·b², C, ⌈H/b⌉, ⌈W/b⌉], batch n·b² + i·b + j = pixels (y·b + i, x·b + j), zeros past H / W (BlockP)
+    BatchToSpace,    // the inverse, cropped to the output's H, W (BlockP)
 }
 
 internal enum ActivationKind { None, Relu, Sigmoid, Gelu, HardSwish, Swish }
 
-internal enum PadMode { Constant, Reflect }
+internal enum PadMode { Constant, Reflect, Edge }
 
 /// <summary>Binary elementwise ops. Comparisons and logic produce 1 / 0 (runtime integers and booleans are
 /// carried as float32, see docs/decisions.md); And / Or / Xor read any non-zero operand as true. Mod has the
@@ -114,6 +118,8 @@ internal sealed class GemmP
 internal sealed class ResizeP
 {
     public required float[] Scales; // per-dim, only [.., sh, sw] used
+    /// <summary>align_corners: src = dst · (in − 1) / (out − 1) instead of half-pixel centers.</summary>
+    public bool AlignCorners;
     public bool FuseRelu;           // relu on the resized value (before the optional add)
     // optional same-shape addend in In[1] (NHWC plans): out = [relu](resize(x)) + [relu](In[1])
     public bool AddRelu;            // relu on the addend
@@ -137,6 +143,25 @@ internal sealed class ResizeNearestP
     public required float[] Scales;
     // optional same-shape addend in In[1] (NHWC plans): out = resize(x) + [relu](In[1])
     public bool AddRelu;
+}
+
+/// <summary>GridSample (ONNX opset 16 / 20 2-D): bilinear or nearest, zeros or border padding.</summary>
+internal sealed class GridSampleP
+{
+    public bool Nearest;            // else bilinear
+    public bool Border;             // else zeros
+    public bool AlignCorners;
+}
+
+internal sealed class BlockP
+{
+    public int Block;
+}
+
+/// <summary>PRelu with a constant slope of C values broadcast along axis 1 (logical).</summary>
+internal sealed class PReluP
+{
+    public required float[] Slope;  // [C]
 }
 
 internal sealed class LeakyReluP

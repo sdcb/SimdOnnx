@@ -1,7 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 #include "et.glsl"
-// Rank-4 pad on all dims (spatial in practice), constant or reflect.
+// Rank-4 pad on all dims (spatial in practice), constant, reflect or edge.
 layout(local_size_x = 256) in;
 
 layout(set = 0, binding = 0) readonly buffer X { ET x[]; };
@@ -11,7 +11,7 @@ layout(push_constant) uniform PC {
     uint id0, id1, id2, id3;     // in dims
     uint od0, od1, od2, od3;     // out dims
     uint pb0, pb1, pb2, pb3;     // pad before per dim
-    uint mode;                   // 0 const 1 reflect
+    uint mode;                   // 0 const 1 reflect 2 edge
     float value;
 } p;
 
@@ -22,7 +22,7 @@ int coord(uint oidx, uint pb, uint idim, out bool miss)
     if (uint(s) >= idim)
     {
         if (p.mode == 0u) { miss = true; return 0; }
-        s = mirror(s, int(idim));
+        s = p.mode == 2u ? clamp(s, 0, int(idim) - 1) : mirror(s, int(idim));
     }
     miss = false; return s;
 }

@@ -62,20 +62,22 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary>map[o*k+kk] = source index of output o, tap kk, or -1 for constant pad.</summary>
-    internal static int[] Map(int outLen, int k, int stride, int pad, int inLen, PadMode mode)
+    internal static int[] Map(int outLen, int k, int stride, int pad, int inLen, PadMode mode, int dil = 1)
     {
         int[] m = new int[outLen * k];
-        FillMap(m, outLen, k, stride, pad, inLen, mode);
+        FillMap(m, outLen, k, stride, pad, inLen, mode, dil);
         return m;
     }
 
-    private static void FillMap(int[] m, int outLen, int k, int stride, int pad, int inLen, PadMode mode)
+    private static void FillMap(int[] m, int outLen, int k, int stride, int pad, int inLen, PadMode mode, int dil = 1)
     {
         for (int o = 0; o < outLen; o++)
             for (int kk = 0; kk < k; kk++)
             {
-                int s = o * stride + kk - pad;
-                m[o * k + kk] = (uint)s < (uint)inLen ? s : mode == PadMode.Reflect ? Reflect(s, inLen) : -1;
+                int s = o * stride + kk * dil - pad;
+                m[o * k + kk] = (uint)s < (uint)inLen ? s
+                    : mode == PadMode.Reflect ? Reflect(s, inLen)
+                    : mode == PadMode.Edge ? Math.Clamp(s, 0, inLen - 1) : -1;
             }
     }
 
@@ -202,8 +204,9 @@ internal static unsafe partial class Nhwc
         }
         int kh = p.Kernel[0], kw = p.Kernel[1];
         // per-run tables from the shared pools: allocating them was most of a CPU run's garbage
-        int[] rm = MapRented(oh, kh, p.Strides[0], p.Pads[0], ih, p.PadMode);
-        int[] cm = MapRented(ow, kw, p.Strides[1], p.Pads[1], iw, p.PadMode);
+        // dilated taps are no kw-adjacent run: the row kernels then gather them (see DenseRow)
+        int[] rm = MapRented(oh, kh, p.Strides[0], p.Pads[0], ih, p.PadMode, p.Dilations[0]);
+        int[] cm = MapRented(ow, kw, p.Strides[1], p.Pads[1], iw, p.PadMode, p.Dilations[1]);
         float[] padVec = PadRented(ic * kw + Ob, p.PadValue);   // one constant-pad kernel row (Dense512 row runs)
         try
         {
@@ -223,10 +226,10 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary><see cref="Map"/> into a pooled array (return it to ArrayPool&lt;int&gt;.Shared).</summary>
-    internal static int[] MapRented(int outLen, int k, int stride, int pad, int inLen, PadMode mode)
+    internal static int[] MapRented(int outLen, int k, int stride, int pad, int inLen, PadMode mode, int dil = 1)
     {
         int[] m = System.Buffers.ArrayPool<int>.Shared.Rent(outLen * k);
-        FillMap(m, outLen, k, stride, pad, inLen, mode);
+        FillMap(m, outLen, k, stride, pad, inLen, mode, dil);
         return m;
     }
 
@@ -687,8 +690,8 @@ internal static unsafe partial class Nhwc
         int kh = p.Kernel[0], kw = p.Kernel[1];
         float[] padVec = new float[ic * kw + Ob];   // one constant-pad kernel row (Dense512Row)
         Array.Fill(padVec, p.PadValue);
-        int[] rm = Map(oh, kh, p.Strides[0], p.Pads[0], ih, p.PadMode);
-        int[] cm = Map(ow, kw, p.Strides[1], p.Pads[1], iw, p.PadMode);
+        int[] rm = Map(oh, kh, p.Strides[0], p.Pads[0], ih, p.PadMode, p.Dilations[0]);
+        int[] cm = Map(ow, kw, p.Strides[1], p.Pads[1], iw, p.PadMode, p.Dilations[1]);
         fixed (float* sp = src, dp0 = dst, wp = kp.W, up = kp.WinoU, bp = kp.Bias, pv = padVec)
         fixed (int* rmp = rm, cmp = cm)
         {
@@ -783,11 +786,13 @@ internal static unsafe partial class Nhwc
     }
 
     // ======================== bilinear resize (half-pixel) ========================
-    internal static void ResizeAxis(int outLen, int inLen, float scale, int[] i0, int[] i1, float[] wt)
+    /// <summary>Source taps per output index; <paramref name="alignCorners"/>: <paramref name="scale"/> is
+    /// the source step (in − 1) / (out − 1) and src = o · step, else half-pixel src = (o + ½) / scale − ½.</summary>
+    internal static void ResizeAxis(int outLen, int inLen, float scale, int[] i0, int[] i1, float[] wt, bool alignCorners = false)
     {
         for (int o = 0; o < outLen; o++)
         {
-            float f = (o + 0.5f) / scale - 0.5f;
+            float f = alignCorners ? o * scale : (o + 0.5f) / scale - 0.5f;
             float fl = MathF.Floor(f);
             i0[o] = Math.Clamp((int)fl, 0, inLen - 1);
             i1[o] = Math.Clamp((int)fl + 1, 0, inLen - 1);
@@ -830,14 +835,14 @@ internal static unsafe partial class Nhwc
     /// <summary>NHWC bilinear resize; optional same-shape addend (out = [relu](resize) + [relu](add)).</summary>
     public static void ResizeBilinear(ReadOnlySpan<float> src, int ih, int iw, int c,
         Span<float> dst, int oh, int ow, float sy, float sx, ActivationKind act,
-        ReadOnlySpan<float> add = default, bool addRelu = false)
+        ReadOnlySpan<float> add = default, bool addRelu = false, bool alignCorners = false)
     {
         if (!add.IsEmpty && add.Length != dst.Length)
             throw new NotSupportedException($"resize addend has {add.Length} elems, expected {dst.Length}.");
         int[] y0 = new int[oh], y1 = new int[oh], x0 = new int[ow], x1 = new int[ow];
         float[] wy = new float[oh], wx = new float[ow];
-        ResizeAxis(oh, ih, sy, y0, y1, wy);
-        ResizeAxis(ow, iw, sx, x0, x1, wx);
+        ResizeAxis(oh, ih, sy, y0, y1, wy, alignCorners);
+        ResizeAxis(ow, iw, sx, x0, x1, wx, alignCorners);
         bool relu = act == ActivationKind.Relu, hasAdd = !add.IsEmpty, v512 = UseAvx512 && c % 16 == 0;
         fixed (float* sp0 = src, dp0 = dst, ap0 = add)
         {

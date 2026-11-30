@@ -209,6 +209,92 @@ kernel void where3(device const half* c [[buffer(0)]],
                         : y[d0 * p.ys0 + d1 * p.ys1 + d2 * p.ys2 + d3 * p.ys3];
 }
 
+// ---- gridsample: ONNX GridSample (2-D), x NHWC [N,H,W,C] at grid [N,Ho,Wo,2] -> NHWC [N,Ho,Wo,C] ----
+// flags: bit0 nearest (else bilinear), bit1 border padding (else zeros), bit2 align_corners
+struct PcGridSample { uint n, c, ih, iw, oh, ow, flags; };
+static inline float gs_unnorm(float v, uint size, uint flags)
+{
+    return (flags & 4u) != 0u ? (v + 1.0f) * 0.5f * float(size - 1u) : ((v + 1.0f) * float(size) - 1.0f) * 0.5f;
+}
+static inline float gs_tap(device const half* x, uint base, int yy, int xx, uint ch, constant PcGridSample& p)
+{
+    if (yy < 0 || xx < 0 || yy >= int(p.ih) || xx >= int(p.iw)) return 0.0f;
+    return float(x[base + (uint(yy) * p.iw + uint(xx)) * p.c + ch]);
+}
+kernel void gridsample(device const half* x [[buffer(0)]],
+                       device const half* g [[buffer(1)]],
+                       device half* o [[buffer(2)]],
+                       constant PcGridSample& p [[buffer(3)]],
+                       uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.n * p.oh * p.ow * p.c) return;
+    uint ch = gid % p.c, px = gid / p.c;
+    uint b = px / (p.oh * p.ow);
+    float fx = gs_unnorm(float(g[2u * px]), p.iw, p.flags), fy = gs_unnorm(float(g[2u * px + 1u]), p.ih, p.flags);
+    bool border = (p.flags & 2u) != 0u;
+    if (border)
+    {
+        fx = clamp(fx, 0.0f, float(p.iw - 1u));
+        fy = clamp(fy, 0.0f, float(p.ih - 1u));
+    }
+    uint base = b * p.ih * p.iw * p.c;
+    float v;
+    if ((p.flags & 1u) != 0u)
+        v = gs_tap(x, base, int(rint(fy)), int(rint(fx)), ch, p);
+    else if (!(fx > -2.0f && fx < float(p.iw) + 1.0f && fy > -2.0f && fy < float(p.ih) + 1.0f))
+        v = 0.0f;
+    else
+    {
+        float x0f = floor(fx), y0f = floor(fy);
+        float dx = fx - x0f, dy = fy - y0f;
+        int x0 = int(x0f), y0 = int(y0f);
+        int x1 = x0 + 1, y1 = y0 + 1;
+        if (border) { x1 = min(x1, int(p.iw) - 1); y1 = min(y1, int(p.ih) - 1); }
+        v = (1.0f - dy) * ((1.0f - dx) * gs_tap(x, base, y0, x0, ch, p) + dx * gs_tap(x, base, y0, x1, ch, p))
+            + dy * ((1.0f - dx) * gs_tap(x, base, y1, x0, ch, p) + dx * gs_tap(x, base, y1, x1, ch, p));
+    }
+    o[gid] = half(v);
+}
+
+// ---- s2b: NHWC SpaceToBatch (dir 0, zeros past h / w) / BatchToSpace (dir 1, cropped) ----
+struct PcS2b { uint total, c, h, w, b, hs, ws, dir; };
+kernel void s2b(device const half* x [[buffer(0)]],
+                device half* o [[buffer(1)]],
+                constant PcS2b& p [[buffer(2)]],
+                uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.total) return;
+    uint ch = gid % p.c, px = gid / p.c;
+    if (p.dir == 0u)
+    {
+        uint bx = px % p.ws, r = px / p.ws;
+        uint a = r % p.hs, bi = r / p.hs;
+        uint j = bi % p.b, ii = (bi / p.b) % p.b, img = bi / (p.b * p.b);
+        uint y = a * p.b + ii, xx = bx * p.b + j;
+        o[gid] = y < p.h && xx < p.w ? x[((img * p.h + y) * p.w + xx) * p.c + ch] : half(0.0h);
+    }
+    else
+    {
+        uint xx = px % p.w, r = px / p.w;
+        uint y = r % p.h, img = r / p.h;
+        uint bi = (img * p.b + y % p.b) * p.b + xx % p.b;
+        o[gid] = x[((bi * p.hs + y / p.b) * p.ws + xx / p.b) * p.c + ch];
+    }
+}
+
+// ---- prelu: one slope per channel, storage [outer, C, inner] (inner = 1 for channels-last) ----
+struct PcPRelu { uint n, c, inner; };
+kernel void prelu(device const half* x [[buffer(0)]],
+                  device const half* s [[buffer(1)]],
+                  device half* o [[buffer(2)]],
+                  constant PcPRelu& p [[buffer(3)]],
+                  uint gid [[thread_position_in_grid]])
+{
+    if (gid >= p.n) return;
+    float v = float(x[gid]);
+    o[gid] = half(v >= 0.0f ? v : v * float(s[(gid / p.inner) % p.c]));
+}
+
 // ---- d2s: NHWC DepthToSpace (CRD: ch = c b^2 + (y % b) b + x % b; DCR: ((y % b) b + x % b) oc + c) ----
 struct PcD2s { uint total, oc, oh, ow, ih, iw, b, crd; };
 kernel void d2s(device const half* x [[buffer(0)]],
@@ -286,12 +372,12 @@ kernel void concat_ax4(device const half4* x [[buffer(0)]],
     o[(oi * p.dstAxis + a + p.axisOff) * p.inner + ii] = x[gid];
 }
 
-// ---- pad: rank-4 all-dims pad, constant or reflect ----
+// ---- pad: rank-4 all-dims pad, constant, reflect or edge ----
 struct PcPad {
     uint id0, id1, id2, id3;
     uint od0, od1, od2, od3;
     uint pb0, pb1, pb2, pb3;
-    uint mode;          // 0 const 1 reflect
+    uint mode;          // 0 const 1 reflect 2 edge
     float value;
 };
 static inline int padcoord(uint oidx, uint pb, uint idim, uint mode, thread bool& miss)
@@ -300,7 +386,7 @@ static inline int padcoord(uint oidx, uint pb, uint idim, uint mode, thread bool
     if (uint(s) >= idim)
     {
         if (mode == 0u) { miss = true; return 0; }
-        s = mirror1(s, int(idim));
+        s = mode == 2u ? clamp(s, 0, int(idim) - 1) : mirror1(s, int(idim));
     }
     miss = false; return s;
 }
@@ -336,8 +422,9 @@ kernel void bilinear(device const half* x [[buffer(0)]],
     if (gid >= p.c * p.oh * p.ow) return;
     uint ch = gid % p.c, px = gid / p.c;
     uint ox = px % p.ow, oy = px / p.ow;
-    float fy = (float(oy) + 0.5f) / p.shy - 0.5f;
-    float fx = (float(ox) + 0.5f) / p.shx - 0.5f;
+    bool ac = (p.flags & 8u) != 0u;   // align_corners: sh = source step (in - 1) / (out - 1)
+    float fy = ac ? float(oy) * p.shy : (float(oy) + 0.5f) / p.shy - 0.5f;
+    float fx = ac ? float(ox) * p.shx : (float(ox) + 0.5f) / p.shx - 0.5f;
     int fy0 = int(floor(fy)), fx0 = int(floor(fx));
     float dy = fy - float(fy0), dx = fx - float(fx0);
     uint y0 = uint(clamp(fy0, 0, int(p.ih) - 1)), x0 = uint(clamp(fx0, 0, int(p.iw) - 1));
@@ -365,8 +452,9 @@ kernel void bilinear4(device const half4* x [[buffer(0)]],
     if (gid >= c4 * p.oh * p.ow) return;
     uint ch = gid % c4, px = gid / c4;
     uint ox = px % p.ow, oy = px / p.ow;
-    float fy = (float(oy) + 0.5f) / p.shy - 0.5f;
-    float fx = (float(ox) + 0.5f) / p.shx - 0.5f;
+    bool ac = (p.flags & 8u) != 0u;   // align_corners: sh = source step (in - 1) / (out - 1)
+    float fy = ac ? float(oy) * p.shy : (float(oy) + 0.5f) / p.shy - 0.5f;
+    float fx = ac ? float(ox) * p.shx : (float(ox) + 0.5f) / p.shx - 0.5f;
     int fy0 = int(floor(fy)), fx0 = int(floor(fx));
     float dy = fy - float(fy0), dx = fx - float(fx0);
     uint y0 = uint(clamp(fy0, 0, int(p.ih) - 1)), x0 = uint(clamp(fx0, 0, int(p.iw) - 1));

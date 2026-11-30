@@ -99,6 +99,7 @@ internal static class GraphCompiler
         }
 
         private int _curNi;   // onnx node index currently being emitted (for SrcNode)
+        private CompileOptions? _opt;
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private int Emit(ExecOp op, int[] ins, CValue output, object? p, OnnxNodeData n)
@@ -111,6 +112,7 @@ internal static class GraphCompiler
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         public ExecPlan Run(ReadOnlySpan<int> inputShape, CompileOptions opt)
         {
+            _opt = opt;
             OnnxGraphData g = _m.Graph;
             // sized up front: the emitters grow these one node / value at a time
             _values.Capacity = g.Initializers.Count + 2 * g.Nodes.Count + 16;
@@ -345,7 +347,7 @@ internal static class GraphCompiler
                 {
                     int src = n.In[0];
                     ExecNode? pad = nodes.FirstOrDefault(m => m.Out.Length == 1 && m.Out[0] == src && m.Op == ExecOp.Pad);
-                    if (pad != null && SoleUse(nodes, src, i) && pad.P is PadP pp &&
+                    if (pad != null && SoleUse(nodes, src, i) && pad.P is PadP pp && pp.Mode != PadMode.Edge &&
                         PadsOnlySpatial(pp.Pads, values[src].Shape.Length))
                     {
                         cp.Pads = [pp.Pads[2], pp.Pads[3], pp.Pads[2 + values[src].Shape.Length], pp.Pads[3 + values[src].Shape.Length]];
@@ -370,6 +372,17 @@ internal static class GraphCompiler
                 {
                     ((ConvP)a.P!).Act = ActivationKind.Relu;
                     a.Out = [b.Out[0]];   // keeps the graph output value when b produced it
+                    nodes.RemoveAt(i + 1);
+                    i--;
+                }
+                else if (a.Op == ExecOp.BatchToSpace && b.Op == ExecOp.Relu && b.In[0] == a.Out[0] && i > 0 &&
+                    nodes[i - 1] is { Op: ExecOp.Conv, P: ConvP { Act: ActivationKind.None, AddValue: < 0, Pool: null } } dc &&
+                    dc.Out[0] == a.In[0] && SoleUse(nodes, a.In[0], i) && SoleUse(nodes, a.Out[0], i + 1))
+                {
+                    // decomposed dilated conv: the relu moves into the conv epilogue (an elementwise
+                    // op commutes with the phase shuffle)
+                    ((ConvP)dc.P!).Act = ActivationKind.Relu;
+                    a.Out = [b.Out[0]];
                     nodes.RemoveAt(i + 1);
                     i--;
                 }
@@ -1748,6 +1761,8 @@ internal static class GraphCompiler
                 case "Clip": EmitClip(n); break;
                 case "DepthToSpace": EmitDepthToSpace(n); break;
                 case "Pow": EmitPow(n); break;
+                case "GridSample": EmitGridSample(n); break;
+                case "PRelu": EmitPRelu(n); break;
                 default:
                     throw new NotSupportedException($"Op '{op}' not supported (node '{n.Name}').");
             }
@@ -1787,6 +1802,7 @@ internal static class GraphCompiler
             {
                 "reflect" => PadMode.Reflect,
                 "constant" => PadMode.Constant,
+                "edge" => PadMode.Edge,
                 var s => throw new NotSupportedException($"Pad mode '{s}'"),
             };
             int[] shape = x.Shape.ToArray();
@@ -1794,6 +1810,94 @@ internal static class GraphCompiler
                 shape[i] += checked((int)(pads[i] + pads[i + shape.Length]));
             Emit(ExecOp.Pad, [Input(0, n)], ActivationValue(n.Outputs[0], shape),
                 new PadP { Pads = pads.Select(p => (int)p).ToArray(), Mode = mode, Value = val }, n);
+        }
+
+        /// <summary>
+        /// A "same" stride-1 dilated conv (dilation d, zero pads a multiple of d) as a plain conv over the
+        /// d² phase sub-images: SpaceToBatch → conv (dilation 1, pads / d) → BatchToSpace. Every backend
+        /// then runs it on its regular (tensor-core / packed) conv kernels. Rows / columns past the input
+        /// (H, W not multiples of d) read as zeros, which is the conv's own zero padding there.
+        /// </summary>
+        private bool TryEmitDilatedConv(OnnxNodeData n, CValue x, int[] wd, int[] pads, int[] strides, int[] dil,
+            int group, int biasV, int[] outShape)
+        {
+            int d = dil[0];
+            if (dil[1] != d || d < 2 || group != 1 || strides.Any(s => s != 1) || x.Buf < 0) return false;
+            // channels-last CPU plans run dilated taps natively (gathered rows): no shuffles, and no
+            // tiny padded sub-images for large dilations. GPU conv kernels have no dilation.
+            if (_opt is { Gpu: false, Nhwc: true } && Env.Flag("DILATED_S2B") != "1") return false;
+            if (outShape[2] != x.Shape[2] || outShape[3] != x.Shape[3]) return false;
+            if (pads[0] % d != 0 || pads[1] % d != 0) return false;
+            int kh = wd[2], kw = wd[3];
+            int pt = pads[0] / d, pl = pads[1] / d, pb = kh - 1 - pt, pr = kw - 1 - pl;
+            if (pb < 0 || pr < 0) return false;
+            int hs = (x.Shape[2] + d - 1) / d, ws = (x.Shape[3] + d - 1) / d;
+            int nb = checked(x.Shape[0] * d * d);
+            int s2b = Emit(ExecOp.SpaceToBatch, [Input(0, n)],
+                ActivationValue(n.Outputs[0] + "__s2b", [nb, x.Shape[1], hs, ws]), new BlockP { Block = d }, n);
+            int conv = Emit(ExecOp.Conv, [s2b, Input(1, n)], ActivationValue(n.Outputs[0] + "__dconv", [nb, wd[0], hs, ws]),
+                new ConvP
+                {
+                    Pads = [pt, pl, pb, pr], Strides = [1, 1], Dilations = [1, 1],
+                    Kernel = [kh, kw], Group = 1, BiasValue = biasV,
+                }, n);
+            Emit(ExecOp.BatchToSpace, [conv], ActivationValue(n.Outputs[0], outShape), new BlockP { Block = d }, n);
+            return true;
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitGridSample(OnnxNodeData n)
+        {
+            CValue x = V(Input(0, n)), g = V(Input(1, n));
+            if (x.Shape.Length != 4 || g.Shape.Length != 4 || g.Shape[3] != 2 || g.Shape[0] != x.Shape[0])
+                throw new NotSupportedException($"GridSample '{n.Name}': only 2-D sampling ([N,C,H,W] at [N,Ho,Wo,2]).");
+            if (x.Buf < 0 && x.Floats is null)
+                throw new NotSupportedException($"GridSample '{n.Name}': input has no float data.");
+            bool nearest = n.StringAttr("mode", "bilinear") switch
+            {
+                "bilinear" or "linear" => false,
+                "nearest" => true,
+                var m => throw new NotSupportedException($"GridSample '{n.Name}': mode '{m}'."),
+            };
+            bool border = n.StringAttr("padding_mode", "zeros") switch
+            {
+                "zeros" => false,
+                "border" => true,
+                var m => throw new NotSupportedException($"GridSample '{n.Name}': padding_mode '{m}'."),
+            };
+            Emit(ExecOp.GridSample, [Input(0, n), Input(1, n)],
+                ActivationValue(n.Outputs[0], [x.Shape[0], x.Shape[1], g.Shape[1], g.Shape[2]]),
+                new GridSampleP { Nearest = nearest, Border = border, AlignCorners = n.IntAttr("align_corners") != 0 }, n);
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitPRelu(OnnxNodeData n)
+        {
+            CValue x = V(Input(0, n)), s = V(Input(1, n));
+            float[]? slope = s.Floats;
+            if (slope is { Length: 1 })
+            {
+                Emit(ExecOp.LeakyRelu, [Input(0, n)], ActivationValue(n.Outputs[0], x.Shape),
+                    new LeakyReluP { Alpha = slope[0] }, n);
+                return;
+            }
+            // one slope per channel (axis 1), broadcast over the rest
+            int off = x.Shape.Length - s.Shape.Length;
+            bool perChannel = slope is not null && x.Shape.Length >= 2 && slope.Length == x.Shape[1] && off >= 0
+                && s.Shape.Select((d, i) => i + off == 1 ? d == x.Shape[1] : d == 1).All(ok => ok);
+            if (!perChannel)
+            {
+                // any other broadcast: relu(x) + slope · (x − relu(x)) on the elementwise kernels
+                int xi = Input(0, n), si = Input(1, n);
+                int[] shape = BroadcastShape(x.Shape, s.Shape);
+                string o = n.Outputs[0];
+                int r = Emit(ExecOp.Relu, [xi], ActivationValue(o + "__relu", x.Shape), null, n);
+                int m = Emit(ExecOp.Elementwise, [xi, r], ActivationValue(o + "__neg", x.Shape), new EwP { Op = EwOp.Sub }, n);
+                int sm = Emit(ExecOp.Elementwise, [m, si], ActivationValue(o + "__scaled", shape), new EwP { Op = EwOp.Mul }, n);
+                Emit(ExecOp.Elementwise, [r, sm], ActivationValue(o, shape), new EwP { Op = EwOp.Add }, n);
+                return;
+            }
+            Emit(ExecOp.PRelu, [Input(0, n), Input(1, n)], ActivationValue(n.Outputs[0], x.Shape), new PReluP { Slope = slope! }, n);
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -1821,6 +1925,7 @@ internal static class GraphCompiler
                 outShape[2 + d] = (x.Shape[2 + d] + pads[d] + pads[d + wd.Length - 2] - eff) / strides[d] + 1;
             }
             int biasV = n.Inputs.Count > 2 && n.Inputs[2].Length > 0 ? Input(2, n) : -1;
+            if (dil.Any(d => d != 1) && TryEmitDilatedConv(n, x, wd, pads, strides, dil, group, biasV, outShape)) return;
             Emit(ExecOp.Conv, [Input(0, n), Input(1, n)], ActivationValue(n.Outputs[0], outShape),
                 new ConvP
                 {
@@ -2226,14 +2331,29 @@ internal static class GraphCompiler
             int[] probe = sizesI ?? x.Shape.Select((d, i) => (int)MathF.Floor(d * scales[i])).ToArray();
             bool halfPixel = ctm == "half_pixel"
                 || (ctm == "pytorch_half_pixel" && probe.Select((d, i) => d > 1 || scales[i] == 1f).All(ok => ok));
-            if (!halfPixel)
+            bool alignCorners = ctm == "align_corners";
+            if (!halfPixel && !alignCorners)
                 throw new NotSupportedException($"Resize '{n.Name}': linear with coordinate_transformation_mode '{ctm}'.");
             int[] outShape = sizesI ?? (int[])x.Shape.Clone();
             if (sizesI == null)
                 for (int i = 0; i < outShape.Length; i++)
                     outShape[i] = (int)MathF.Floor(x.Shape[i] * scales[i]);
+            if (x.Shape.Length != 4 || outShape[0] != x.Shape[0] || outShape[1] != x.Shape[1])
+                throw new NotSupportedException($"Resize '{n.Name}': linear resize of non-spatial axes.");
+            if (alignCorners)
+            {
+                // kernels take the source step per output pixel: (in − 1) / (out − 1), 0 for a length-1 output
+                scales = (float[])scales.Clone();
+                for (int i = 2; i < 4; i++)
+                {
+                    // ONNX: x_in = x_out · (len_in − 1) / (len_resized − 1), len_resized = len_in · scale
+                    // unfloored when the op was given scales
+                    float lenOut = sizesI is null ? x.Shape[i] * scales[i] : outShape[i];
+                    scales[i] = outShape[i] > 1 && lenOut != 1f ? (x.Shape[i] - 1f) / (lenOut - 1f) : 0f;
+                }
+            }
             Emit(ExecOp.ResizeBilinear, [Input(0, n)], ActivationValue(n.Outputs[0], outShape),
-                new ResizeP { Scales = scales }, n);
+                new ResizeP { Scales = scales, AlignCorners = alignCorners }, n);
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
