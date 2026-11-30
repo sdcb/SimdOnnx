@@ -92,11 +92,15 @@ internal sealed class OnnxModel
         OnnxGraphData g = parsed.Graph!;
         int opset = checked((int)(parsed.Opsets.FirstOrDefault(
             static x => x.Domain.Length == 0 || x.Domain == "ai.onnx")?.Version ?? 0));
+        OnnxControlFlow.InlineIf(g);
         Dictionary<string, OnnxTensorData> init = new(g.Initializers.Count);
         foreach (OnnxTensorData t in g.Initializers) init[t.Name] = t;
         OnnxRewrites.Apply(g, init);
         // rewrites add folded weights; drop the initializers no node reads any more
+        // (a Loop body may read the enclosing graph's initializers)
         HashSet<string> used = new(g.Nodes.SelectMany(n => n.Inputs), StringComparer.Ordinal);
+        used.UnionWith(OnnxControlFlow.OuterReads(g));
+        used.UnionWith(g.Outputs.Select(o => o.Name));
         g.Initializers.Clear();
         g.Initializers.AddRange(init.Values.Where(t => used.Contains(t.Name)));
         init = g.Initializers.ToDictionary(t => t.Name, StringComparer.Ordinal);

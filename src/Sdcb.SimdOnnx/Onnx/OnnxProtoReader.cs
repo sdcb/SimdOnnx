@@ -193,6 +193,21 @@ internal static class OnnxProtoReader
                 }
                 case 8 when wire == 0: result.Ints.Add(unchecked((long)reader.ReadVarint())); break;
                 case 9 when wire == 2: result.Strings.Add(reader.ReadBytes()); break;
+                // subgraphs (Loop / If / Scan bodies)
+                case 6 when wire == 2:
+                {
+                    var nested = reader.EnterMessage();
+                    result.Graph = ParseGraph(ref nested);
+                    nested.EnsureFullyConsumed();
+                    break;
+                }
+                case 11 when wire == 2:
+                {
+                    var nested = reader.EnterMessage();
+                    result.Graphs.Add(ParseGraph(ref nested));
+                    nested.EnsureFullyConsumed();
+                    break;
+                }
                 default: reader.Skip(wire); break;
             }
         }

@@ -239,6 +239,11 @@ internal sealed class LayoutPlanner
             case ExecOp.Ext:
                 n.Ext!.PlanLayout(this, n);
                 break;
+            case ExecOp.Loop:
+                // the body plan reads and writes logical (row-major) tensors
+                for (int k = 0; k < n.In.Length; k++) Need(n, k, Layout.Identity(_values[n.In[k]].Shape.Length));
+                foreach (int o in n.Out) _values[o].Layout = Layout.Identity(_values[o].Shape.Length);
+                break;
             case ExecOp.Sink:
                 // extra graph outputs: logical layout unless the I/O is physical
                 for (int k = 0; k < n.In.Length; k++)

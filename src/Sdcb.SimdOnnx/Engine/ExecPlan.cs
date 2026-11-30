@@ -54,6 +54,7 @@ internal enum ExecOp
     ScatterND,       // In = [data, indices [.., m], updates]: out = data with the addressed slices replaced (IndexP)
     ArgMax,          // In = [x]: index of the max (Min: the min) along an axis (ArgP); keepdims is a shape-only matter
     OneHot,          // In = [indices]: out = indices == d ? On : Off, depth inserted at Axis (OneHotP)
+    Loop,            // ONNX Loop: a body plan run per iteration (LoopP; In = device carried inits + outer refs)
 }
 
 internal enum ActivationKind { None, Relu, Sigmoid, Gelu, HardSwish, Swish }
@@ -330,6 +331,11 @@ internal sealed class CValue
     /// <summary>Precision-sensitive activation (sampling coordinates, ...): GPU plans holding one use fp32
     /// storage (<see cref="ExecPlan.ExactStorage"/>). Runtime integers count as exact without the flag.</summary>
     public bool Exact;
+    /// <summary>Host value (a loop counter or something computed from one): <see cref="Ints"/> / <see cref="Floats"/>
+    /// hold its compile-time stand-in, the host evaluates the real value (see GraphCompiler.Loop.cs).</summary>
+    public bool Host;
+    /// <summary>The loop node a host value outside a loop body derives from.</summary>
+    public ExecNode? HostLoop;
     public bool IsInt => Ints != null;
     public bool IsConst => Ints != null || Floats != null;
     public bool IsActivation => Buf >= 0;
@@ -427,6 +433,11 @@ internal sealed class ExecPlan
     /// whole graph with fp32 storage (one flag per graph, not per buffer).
     /// </summary>
     public bool ExactStorage;
+    /// <summary>Host-side evaluation after the plan's loops (values derived from loop counters), null without loops.</summary>
+    public HostProgram? PostHost;
+    /// <summary>Per graph output: where its length is decided at run time (a loop's trip count or a slice
+    /// bounded by one), null when every output shape is static.</summary>
+    public DynDim?[]? OutputDyn;
     /// <summary>Rank-4 activations stored channels-last (layout pass ran).</summary>
     public bool Nhwc;
     /// <summary>Input/output stay in plan layout (no boundary relayout); else logical NCHW.</summary>

@@ -57,6 +57,10 @@ internal sealed class OnnxAttributeData
     public List<float> Floats { get; } = [];
     public List<long> Ints { get; } = [];
     public List<byte[]> Strings { get; } = [];
+    /// <summary>Subgraph attribute (<c>g</c>: Loop / If / Scan bodies).</summary>
+    public OnnxGraphData? Graph;
+    /// <summary>Subgraph list attribute (<c>graphs</c>).</summary>
+    public List<OnnxGraphData> Graphs { get; } = [];
 }
 
 internal sealed class OnnxTensorData
@@ -141,6 +145,8 @@ internal sealed class OnnxTensorData
                     Buffer.BlockCopy(raw, 0, v, 0, raw.Length);
                     return v.Select(x => (float)x).ToArray();
                 }
+                case TypeBool or TypeUInt8 or TypeInt8 or TypeInt16 or TypeUInt16:
+                    return AsInt64s().Select(x => (float)x).ToArray();
                 default:
                     throw new NotSupportedException($"Tensor '{Name}': raw dtype {DataType} cannot be read as float.");
             }
@@ -196,6 +202,20 @@ internal sealed class OnnxTensorData
                     float[] f = new float[checked(raw.Length / 4)];
                     Buffer.BlockCopy(raw, 0, f, 0, raw.Length);
                     return f.Select(x => (long)x).ToArray();
+                }
+                case TypeBool or TypeUInt8: return raw.Select(b => (long)b).ToArray();
+                case TypeInt8: return raw.Select(b => (long)(sbyte)b).ToArray();
+                case TypeInt16:
+                {
+                    short[] v = new short[checked(raw.Length / 2)];
+                    Buffer.BlockCopy(raw, 0, v, 0, raw.Length);
+                    return v.Select(x => (long)x).ToArray();
+                }
+                case TypeUInt16:
+                {
+                    ushort[] v = new ushort[checked(raw.Length / 2)];
+                    Buffer.BlockCopy(raw, 0, v, 0, raw.Length);
+                    return v.Select(x => (long)x).ToArray();
                 }
                 default:
                     throw new NotSupportedException($"Tensor '{Name}': raw dtype {DataType} cannot be read as int64.");

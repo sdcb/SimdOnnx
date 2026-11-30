@@ -54,7 +54,7 @@ internal sealed unsafe class InferenceSession : IDisposable
     /// <summary>Intra-op thread budget of <see cref="Run"/> (0 = process default).</summary>
     public int Threads { get; set; }
     internal ExecPlan Plan => _plan;
-    public int[] OutputShape => _plan.Values[_outputValue].Shape;
+    public int[] OutputShape => GetOutputShape(0);
 
     /// <summary>The writable input window inside the arena (NCHW float).</summary>
     public Span<float> Input => GetSpan(_inputValue);
@@ -67,13 +67,22 @@ internal sealed unsafe class InferenceSession : IDisposable
     /// <summary>Name of graph input <paramref name="index"/>.</summary>
     public string GetInputName(int index) => _plan.Values[_plan.Inputs[index]].Name;
     /// <summary>The output tensor after <see cref="Run"/>.</summary>
-    public ReadOnlySpan<float> Output => GetSpan(_outputValue);
+    public ReadOnlySpan<float> Output => GetOutput(0);
     /// <summary>Number of graph outputs (<see cref="GetOutput(int)"/>).</summary>
     public int OutputCount => _plan.Outputs.Length;
     /// <summary>Graph output <paramref name="index"/> (graph order; 0 is <see cref="Output"/>) after <see cref="Run"/>.</summary>
-    public ReadOnlySpan<float> GetOutput(int index) => GetSpan(_plan.Outputs[index]);
-    /// <summary>Logical shape of graph output <paramref name="index"/>.</summary>
-    public int[] GetOutputShape(int index) => _plan.Values[_plan.Outputs[index]].Shape;
+    public ReadOnlySpan<float> GetOutput(int index)
+    {
+        Span<float> s = GetSpan(_plan.Outputs[index]);
+        if (_plan.OutputDyn is null || _loops is null) return s;
+        long n = 1;
+        foreach (int d in GetOutputShape(index)) n *= d;
+        return s[..checked((int)n)];
+    }
+    /// <summary>Logical shape of graph output <paramref name="index"/> (after <see cref="Run"/> for an output whose
+    /// extent a loop decides).</summary>
+    public int[] GetOutputShape(int index) => _plan.OutputDyn is not null && _loops is { } l
+        ? l.OutputShape(_plan, index) : _plan.Values[_plan.Outputs[index]].Shape;
     /// <summary>Name of graph output <paramref name="index"/>.</summary>
     public string GetOutputName(int index) => _plan.OutputName(index);
 
@@ -95,6 +104,7 @@ internal sealed unsafe class InferenceSession : IDisposable
     /// <summary>Runs the graph. Input must already be written to <see cref="Input"/>.</summary>
     public void Run()
     {
+        _loops?.Clear();
         using var par = Par.Use(Threads);
         ExecNode[] nodes = _plan.Nodes;
         CValue[] values = _plan.Values;
@@ -200,6 +210,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                 fixed (float* sp = s, dp = d) MathOps.Reduce(sp, dp, outer, r, inner, p.Kind);
                 break;
             }
+            case ExecOp.Loop: RunLoop(n); break;
             case ExecOp.Where:
                 GenericOps.Where(GetIn(n.In[0]), PhysAligned(n.In[0], n.Out[0]), GetIn(n.In[1]), PhysAligned(n.In[1], n.Out[0]),
                     GetIn(n.In[2]), PhysAligned(n.In[2], n.Out[0]), GetSpan(n.Out[0]), values[n.Out[0]].PhysShape);
@@ -569,8 +580,70 @@ internal sealed unsafe class InferenceSession : IDisposable
 
     public void Dispose()
     {
+        if (_bodies is { } b) foreach (InferenceSession s in b.Values) s.Dispose();
+        _bodies = null;
         Free();
         GC.SuppressFinalize(this);
+    }
+
+    // ---------- Loop ----------
+    private Dictionary<ExecNode, InferenceSession>? _bodies;
+    private LoopRunState? _loops;
+
+    private static void WriteHost(ConstTensor t, Span<float> dst)
+    {
+        if (t.Data.Length != dst.Length)
+            throw new InvalidOperationException($"Loop: host value of {t.Data.Length} elements for a {dst.Length}-element input.");
+        for (int i = 0; i < dst.Length; i++) dst[i] = (float)t.Data[i];
+    }
+
+    /// <summary>
+    /// Runs a loop on the host's schedule: per iteration the host side (counters, positions) is evaluated here and
+    /// written into the body's host inputs, the body plan runs, and its carried outputs become the next inputs.
+    /// </summary>
+    private void RunLoop(ExecNode n)
+    {
+        var p = (LoopP)n.P!;
+        LoopRunState st = _loops ??= new LoopRunState();
+        InferenceSession? body = null;
+        if (p.Body is { } bp)
+        {
+            _bodies ??= new();
+            if (!_bodies.TryGetValue(n, out body)) _bodies[n] = body = new InferenceSession(bp);
+            body.Threads = Threads;
+            for (int k = 0; k < n.In.Length; k++) GetIn(n.In[k]).CopyTo(body.GetInput(k));
+        }
+        int o0 = p.CondOutput >= 0 ? 1 : 0;
+        ConstTensor[] hc = p.InitialCarried();
+        long trips = 0;
+        bool go = p.MaxTrips != 0;
+        while (go && (p.TripCount < 0 || trips < p.TripCount))
+        {
+            Dictionary<string, ConstTensor> env = p.IterationEnv(trips, hc);
+            bool cont = p.HostContinues(env);
+            if (body is not null)
+            {
+                for (int k = 0; k < p.HostInputs.Length; k++)
+                    WriteHost(env[p.HostInputs[k]], body.GetInput(p.DeviceCarried + p.OuterRefs + k));
+                body.Run();
+                if (p.CondOutput >= 0 && body.GetOutput(p.CondOutput)[0] == 0) cont = false;
+                for (int j = 0; j < p.DeviceCarried; j++) body.GetOutput(o0 + j).CopyTo(body.GetInput(j));
+                for (int k = 0; k < p.Outs.Length; k++)
+                    if (p.Outs[k].Kind == LoopOutKind.Scan)
+                    {
+                        ReadOnlySpan<float> row = body.GetOutput(o0 + p.DeviceCarried + p.Outs[k].Index);
+                        row.CopyTo(GetSpan(n.Out[k]).Slice(checked((int)(trips * row.Length))));
+                    }
+            }
+            hc = p.Next(env);
+            trips++;
+            go = cont;
+        }
+        for (int k = 0; k < p.Outs.Length; k++)
+            if (p.Outs[k].Kind == LoopOutKind.DeviceCarried)
+                body!.GetInput(p.Outs[k].Index).CopyTo(GetSpan(n.Out[k]));
+        st.Finish(_plan, n, trips, hc);
+        foreach (var (k, data) in st.HostWrites(n)) data.CopyTo(GetSpan(n.Out[k]));
     }
 
     ~InferenceSession() => Free();

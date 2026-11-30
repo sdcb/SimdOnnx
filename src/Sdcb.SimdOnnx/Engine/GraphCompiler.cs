@@ -113,6 +113,7 @@ internal static partial class GraphCompiler
         public ExecPlan Run(ReadOnlySpan<int> inputShape, CompileOptions opt)
         {
             _opt = opt;
+            _loopOpt = opt;
             OnnxGraphData g = _m.Graph;
             // sized up front: the emitters grow these one node / value at a time
             _values.Capacity = g.Initializers.Count + 2 * g.Nodes.Count + 16;
@@ -145,7 +146,8 @@ internal static partial class GraphCompiler
                 foreach (int d in shape) elems *= d;
                 int buf = NewBuf(elems);
                 // an integer / bool graph input is a runtime integer (float32-carried); keep its ONNX type
-                int dtype = inputs[k].ElementType is 0 or OnnxTensorData.TypeFloat ? 1 : inputs[k].ElementType;
+                int dtype = inputs[k].ElementType is 0 or OnnxTensorData.TypeFloat16 or OnnxTensorData.TypeDouble
+                    ? 1 : inputs[k].ElementType;
                 _inputValues.Add(AddValue(new CValue { Name = inputs[k].Name, Shape = shape, DType = dtype, Buf = buf }));
             }
             _inputValue = _inputValues[0];
@@ -161,32 +163,54 @@ internal static partial class GraphCompiler
             }
 
             // graph outputs
+            string[] names;
+            int[] outputValues;
             if (opt.OutputName is { } outName)
             {
                 if (!_byName.TryGetValue(outName, out int ov))
                     throw new ArgumentException($"Tensor '{outName}' is not produced by the graph.", nameof(opt));
-                // a folded constant (shape math) still becomes a value the plan writes
+                names = [outName];
+                if (V(ov).Host) ov = HostFeed(ov);   // a loop counter read as an output
                 if (V(ov).Buf < 0) ov = MaterializeOutput(ov, outName, []);
-                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [ov], opt);
+                outputValues = [ov];
             }
-            if (g.Outputs.Count == 0) throw new NotSupportedException("The graph has no output.");
-            if (g.Outputs.Count == 1)
+            else
             {
-                int ov = _byName[g.Outputs[0].Name];
-                if (V(ov).Buf < 0) ov = MaterializeOutput(ov, g.Outputs[0].Name, []);
-                return FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], [ov], opt);
+                if (g.Outputs.Count == 0) throw new NotSupportedException("The graph has no output.");
+                names = g.Outputs.Select(o => o.Name).ToArray();
+                outputValues = new int[names.Length];
+                for (int k = 0; k < outputValues.Length; k++)
+                {
+                    if (!_byName.TryGetValue(names[k], out int ov))
+                        throw new InvalidDataException($"Graph output '{names[k]}' is not produced.");
+                    if (V(ov).Host) ov = HostFeed(ov);
+                    outputValues[k] = names.Length == 1 && V(ov).Buf >= 0 ? ov : MaterializeOutput(ov, names[k], outputValues.AsSpan(0, k));
+                }
             }
-            int[] outputValues = new int[g.Outputs.Count];
-            for (int k = 0; k < outputValues.Length; k++)
+            FinishHost(outputValues);
+            DynDim?[]? dyn = null;
+            if (_dyn.Count > 0)
             {
-                if (!_byName.TryGetValue(g.Outputs[k].Name, out int ov))
-                    throw new InvalidDataException($"Graph output '{g.Outputs[k].Name}' is not produced.");
-                outputValues[k] = MaterializeOutput(ov, g.Outputs[k].Name, outputValues.AsSpan(0, k));
+                dyn = new DynDim?[names.Length];
+                for (int k = 0; k < names.Length; k++)
+                {
+                    if (!_dyn.TryGetValue(names[k], out DynDim? d)) continue;
+                    int[] shape = V(outputValues[k]).Shape;
+                    // the run's output is a prefix of the planned buffer: every dim before the run-time sized one is 1
+                    for (int a = 0; a < d.Axis; a++)
+                        if (shape[a] != 1)
+                            throw new NotSupportedException($"Output '{names[k]}': a run-time sized dim {d.Axis} after a dim of size {shape[a]}.");
+                    dyn[k] = d;
+                }
+                if (dyn.All(x => x is null)) dyn = null;
             }
-            ExecPlan multi = FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], outputValues, opt);
-            multi.OutputNames = g.Outputs.Select(o => o.Name).ToArray();
-            return multi;
+            ExecPlan plan = FuseAndPlan(_m, _nodes, _values, _bufSize, [.. _inputValues], outputValues, opt);
+            if (names.Length > 1) plan.OutputNames = names;
+            plan.PostHost = _hostProg;
+            plan.OutputDyn = dyn;
+            return plan;
         }
+
 
         /// <summary>
         /// One of several graph outputs as a runtime value with a buffer of its own: a constant (folded shape
@@ -291,9 +315,11 @@ internal static partial class GraphCompiler
                 InputValues = inputValues,
                 OutputValue = outputValue,
                 OutputValues = outputValues,
-                RuntimeIntegers = nodes.Any(nd => nd.Out.Any(o => values[o].Buf >= 0 && IsIntegerType(values[o].DType))),
+                RuntimeIntegers = nodes.Any(nd => nd.Out.Any(o => values[o].Buf >= 0 && IsIntegerType(values[o].DType))
+                    || nd.P is LoopP { Body.RuntimeIntegers: true }),
                 ExactStorage = opt.ExactStorage
-                    || nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Buf >= 0 && (values[o].Exact || IsIntegerType(values[o].DType)))),
+                    || nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Buf >= 0 && (values[o].Exact || IsIntegerType(values[o].DType)))
+                        || nd.P is LoopP { Body.ExactStorage: true }),
                 Nhwc = opt.Nhwc,
                 PhysicalIo = opt.Nhwc && opt.PhysicalIo,
                 Options = opt,
@@ -1605,6 +1631,7 @@ internal static partial class GraphCompiler
                     _ => x0.Shape,
                 };
                 AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x0.DType, Floats = x0.Floats, Ints = x0.Ints });
+                if (AnyHost(n)) MarkHostFold(n);
                 return;
             }
             var ins = new ConstTensor?[n.Inputs.Count];
@@ -1629,6 +1656,7 @@ internal static partial class GraphCompiler
                 else
                     AddValue(new CValue { Name = n.Outputs[k], Shape = t.Shape, DType = t.DType, Ints = Array.ConvertAll(t.Data, e => (long)e) });
             }
+            if (AnyHost(n)) MarkHostFold(n);
         }
 
         private static int[] SqueezeShape(int[] s, long[]? axes)
@@ -1663,6 +1691,7 @@ internal static partial class GraphCompiler
             // Shape → int tensor of input dims
             if (op == "Shape")
             {
+                PinDynShape(n.Inputs[0]);
                 CValue x = V(Input(0, n));
                 if (x.Shape is null) throw new InvalidDataException("Shape input has no known shape.");
                 int start = (int)n.IntAttr("start", 0);
@@ -1678,6 +1707,7 @@ internal static partial class GraphCompiler
             }
             if (op == "Size")
             {
+                PinDynShape(n.Inputs[0]);
                 CValue x = V(Input(0, n));
                 AddValue(new CValue { Name = n.Outputs[0], Shape = [], DType = 7, Ints = [x.ElementCount] });
                 return;
@@ -1696,12 +1726,24 @@ internal static partial class GraphCompiler
                 throw new NotSupportedException("Constant without tensor value.");
             }
 
-            // constant folding: every present input is a compile-time constant (weights, folded shape math)
+            if (op == "Loop") { EmitLoop(n); return; }
+
+            // constant folding: every present input is a compile-time constant (weights, folded shape math), or a
+            // host value (a loop counter: folded over its stand-in, re-evaluated by the host)
             if (ConstFold.Ops.Contains(op) && AllInputsConst(n))
             {
                 Fold(n);
                 return;
             }
+            if (AnyHost(n)) EmitHostOperands(n);
+            else EmitOp(n);
+            PropagateDyn(n);
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private void EmitOp(OnnxNodeData n)
+        {
+            string op = n.OpType;
             // ---- float ops ----
             switch (op)
             {
