@@ -47,6 +47,10 @@ internal static partial class GraphCompiler
         private readonly List<int> _bufSize = [];
         /// <summary>Tensor names some node reads or the graph outputs (optional outputs nobody reads may be skipped).</summary>
         private readonly HashSet<string> _consumed = new(StringComparer.Ordinal);
+        /// <summary>value -> the smaller value it is a pure broadcast copy of (runtime Expand / x + 0 over constants
+        /// too large to fold, see <see cref="FoldWouldExpand"/>). Elementwise consumers read the smaller value and
+        /// broadcast it themselves, so the copies are pruned unless something needs the full tensor.</summary>
+        private readonly Dictionary<int, int> _bcastOf = [];
         private int _inputValue = -1;
         private readonly List<int> _inputValues = [];
 
@@ -2641,9 +2645,53 @@ internal static partial class GraphCompiler
                 Emit(ExecOp.Unary, [acc], TypedValue(n.Outputs[0], V(acc).Shape, dtype), new UnaryP { Kind = UnaryKind.Trunc }, n);
         }
 
-        /// <summary>One binary elementwise node a op b → value <paramref name="name"/> (rank above 4 runs on merged-dim views).</summary>
+        /// <summary>The smaller value <paramref name="v"/> is a pure broadcast of (through same-shape aliases), or -1.</summary>
+        private int BroadcastSource(int v)
+        {
+            for (int k = 0; k < 64 && v >= 0; k++)
+            {
+                if (_bcastOf.TryGetValue(v, out int src)) return src;
+                int a = V(v).AliasOf;
+                if (a < 0 || !V(a).Shape.AsSpan().SequenceEqual(V(v).Shape)) return -1;
+                v = a;
+            }
+            return -1;
+        }
+
+        /// <summary>Broadcast copy of <paramref name="small"/> to <paramref name="shape"/> (x + 0), recorded in
+        /// <see cref="_bcastOf"/>.</summary>
+        private int ExpandTo(int small, int[] shape, string name, OnnxNodeData n)
+        {
+            CValue x = V(small);
+            int zero = AddValue(new CValue { Name = name + "__zero", Shape = [], DType = 1, Floats = [0f] });
+            int outId;
+            if (shape.Length > 4 && CollapseBroadcast(shape, [x.Shape, []]) is { } cs)
+            {
+                int ra = ViewAs(small, cs.Operands[0], name + "__ex");
+                int ro = Emit(ExecOp.Elementwise, [ra, zero], TypedValue(name + "__e", cs.Out, x.DType), new EwP { Op = EwOp.Add }, n);
+                outId = AddValue(new CValue { Name = name, Shape = shape, DType = x.DType, Buf = V(ro).Buf, AliasOf = ro });
+            }
+            else outId = Emit(ExecOp.Elementwise, [small, zero], TypedValue(name, shape, x.DType), new EwP { Op = EwOp.Add }, n);
+            _bcastOf[outId] = small;
+            return outId;
+        }
+
+        /// <summary>One binary elementwise node a op b → value <paramref name="name"/>; an operand that is a broadcast
+        /// copy is read through its source, and the result broadcast again when that made it smaller.</summary>
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private int EmitBinary(EwOp eop, int a, int b, string name, int dtype, OnnxNodeData n)
+        {
+            int sa = BroadcastSource(a), sb = BroadcastSource(b);
+            if (sa < 0 && sb < 0) return EmitBinaryCore(eop, a, b, name, dtype, n);
+            int a2 = sa >= 0 ? sa : a, b2 = sb >= 0 ? sb : b;
+            int[] full = BroadcastShape(V(a).Shape, V(b).Shape);
+            int[] small = BroadcastShape(V(a2).Shape, V(b2).Shape);
+            if (small.AsSpan().SequenceEqual(full)) return EmitBinaryCore(eop, a2, b2, name, dtype, n);
+            return ExpandTo(EmitBinaryCore(eop, a2, b2, name + "__ub", dtype, n), full, name, n);
+        }
+
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private int EmitBinaryCore(EwOp eop, int a, int b, string name, int dtype, OnnxNodeData n)
         {
             CValue va = V(a), vb = V(b);
             int[] shape = BroadcastShape(va.Shape, vb.Shape);
@@ -2692,6 +2740,12 @@ internal static partial class GraphCompiler
                 _ => throw new NotSupportedException(n.OpType),
             };
             int dtype = k == UnaryKind.Not ? OnnxTensorData.TypeBool : x.DType;
+            if (BroadcastSource(Input(0, n)) is >= 0 and int src)
+            {
+                int small = Emit(ExecOp.Unary, [src], TypedValue(n.Outputs[0] + "__ub", V(src).Shape, dtype), new UnaryP { Kind = k }, n);
+                ExpandTo(small, x.Shape, n.Outputs[0], n);
+                return;
+            }
             Emit(ExecOp.Unary, [Input(0, n)], TypedValue(n.Outputs[0], x.Shape, dtype), new UnaryP { Kind = k }, n);
         }
 
@@ -2709,12 +2763,28 @@ internal static partial class GraphCompiler
             UnaryKind? k = to == OnnxTensorData.TypeBool ? (x.DType == OnnxTensorData.TypeBool ? null : UnaryKind.Bool)
                 : ConstFold.IsFloatType(to) ? null
                 : fromFloat ? UnaryKind.Trunc : null;
+            int src = BroadcastSource(xi);
             if (k is { } kind)
             {
+                if (src >= 0)
+                {
+                    int small = Emit(ExecOp.Unary, [src], TypedValue(n.Outputs[0] + "__ub", V(src).Shape, to), new UnaryP { Kind = kind }, n);
+                    ExpandTo(small, x.Shape, n.Outputs[0], n);
+                    return;
+                }
                 Emit(ExecOp.Unary, [xi], TypedValue(n.Outputs[0], x.Shape, to), new UnaryP { Kind = kind }, n);
                 return;
             }
-            AddValue(new CValue { Name = n.Outputs[0], Shape = x.Shape, DType = to, Buf = x.Buf, AliasOf = xi });
+            int view = AddValue(new CValue { Name = n.Outputs[0], Shape = x.Shape, DType = to, Buf = x.Buf, AliasOf = xi });
+            if (src >= 0)
+            {
+                CValue sv = V(src);
+                _bcastOf[view] = AddValue(new CValue
+                {
+                    Name = n.Outputs[0] + "__ubv", Shape = sv.Shape, DType = to, Buf = sv.Buf, Floats = sv.Floats,
+                    AliasOf = sv.Buf >= 0 ? src : -1,
+                });
+            }
         }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -2723,15 +2793,30 @@ internal static partial class GraphCompiler
             int c = FloatOperand(Input(0, n)), a = FloatOperand(Input(1, n)), b = FloatOperand(Input(2, n));
             int[] shape = BroadcastShape(BroadcastShape(V(c).Shape, V(a).Shape), V(b).Shape);
             int dtype = V(a).DType;
+            int sc = BroadcastSource(c), sa = BroadcastSource(a), sb = BroadcastSource(b);
+            if (sc >= 0 || sa >= 0 || sb >= 0)
+            {
+                c = sc >= 0 ? sc : c; a = sa >= 0 ? sa : a; b = sb >= 0 ? sb : b;
+                int[] small = BroadcastShape(BroadcastShape(V(c).Shape, V(a).Shape), V(b).Shape);
+                if (!small.AsSpan().SequenceEqual(shape))
+                {
+                    int r = EmitWhereCore(c, a, b, n.Outputs[0] + "__ub", small, dtype, n);
+                    ExpandTo(r, shape, n.Outputs[0], n);
+                    return;
+                }
+            }
+            EmitWhereCore(c, a, b, n.Outputs[0], shape, dtype, n);
+        }
+
+        private int EmitWhereCore(int c, int a, int b, string name, int[] shape, int dtype, OnnxNodeData n)
+        {
             if (shape.Length > 4 && CollapseBroadcast(shape, [V(c).Shape, V(a).Shape, V(b).Shape]) is { } cs)
             {
-                string name = n.Outputs[0];
                 int rc = ViewAs(c, cs.Operands[0], name + "__wc"), ra = ViewAs(a, cs.Operands[1], name + "__wa"), rb = ViewAs(b, cs.Operands[2], name + "__wb");
                 int ro = Emit(ExecOp.Where, [rc, ra, rb], TypedValue(name + "__w", cs.Out, dtype), null, n);
-                AddValue(new CValue { Name = name, Shape = shape, DType = dtype, Buf = V(ro).Buf, AliasOf = ro });
-                return;
+                return AddValue(new CValue { Name = name, Shape = shape, DType = dtype, Buf = V(ro).Buf, AliasOf = ro });
             }
-            Emit(ExecOp.Where, [c, a, b], TypedValue(n.Outputs[0], shape, dtype), null, n);
+            return Emit(ExecOp.Where, [c, a, b], TypedValue(name, shape, dtype), null, n);
         }
 
         /// <summary>Expand: a broadcast copy (x + 0 over the target shape); a no-op view when the shape stays.</summary>
@@ -2748,15 +2833,8 @@ internal static partial class GraphCompiler
                 AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, AliasOf = x.Buf >= 0 ? xi : -1 });
                 return;
             }
-            int zero = AddValue(new CValue { Name = n.Outputs[0] + "__zero", Shape = [], DType = 1, Floats = [0f] });
-            if (shape.Length > 4 && CollapseBroadcast(shape, [x.Shape, []]) is { } cs)
-            {
-                int ra = ViewAs(xi, cs.Operands[0], n.Outputs[0] + "__ex");
-                int ro = Emit(ExecOp.Elementwise, [ra, zero], TypedValue(n.Outputs[0] + "__e", cs.Out, x.DType), new EwP { Op = EwOp.Add }, n);
-                AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x.DType, Buf = V(ro).Buf, AliasOf = ro });
-                return;
-            }
-            Emit(ExecOp.Elementwise, [xi, zero], TypedValue(n.Outputs[0], shape, x.DType), new EwP { Op = EwOp.Add }, n);
+            int src = BroadcastSource(xi);
+            ExpandTo(src >= 0 ? src : xi, shape, n.Outputs[0], n);
         }
 
         /// <summary>Tile: per tiled axis, a Concat of the copies.</summary>

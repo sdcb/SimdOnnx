@@ -153,6 +153,8 @@ public class RawGraphTests
         ExecPlan plan = GraphCompiler.Compile(m, [1, n, h, w], new CompileOptions(nhwc));
         long biggestConst = plan.Values.Where(v => v.IsConst).Select(v => (long)(v.Floats?.Length ?? 0) + (v.Ints?.Length ?? 0)).Max();
         Assert.True(biggestConst <= h * w, $"a {biggestConst}-element constant was folded");
+        // the broadcast copies are read through their sources: only Greater and Where touch the full tensor
+        Assert.Equal(2, plan.Nodes.Count(nd => nd.Out.Any(o => plan.Values[o].ElementCount == (long)n * h * w)));
         using var s = new InferenceSession(plan);
         float[] x = Data(n * h * w, 3).Select(v => v * 70f + 100f).ToArray();
         x.CopyTo(s.Input);
