@@ -270,4 +270,109 @@ public class RawModelTests
         }
         Skip.IfNot(ran, "no GPU device");
     }
+
+    // ---------------- SLANet_plus (autoregressive decoder in an ONNX Loop, data-dependent output length) ----------------
+
+    private sealed record SlaNetCase(int H, int W, int Rows, int Cols, int Steps, int[] Tokens, float[] Boxes);
+
+    private static readonly Lazy<SlaNetCase[]> s_slaNet = new(() =>
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RawModels", "slanet.json")));
+        return doc.RootElement.EnumerateArray().Select(e => new SlaNetCase(
+            e.GetProperty("h").GetInt32(), e.GetProperty("w").GetInt32(), e.GetProperty("rows").GetInt32(), e.GetProperty("cols").GetInt32(),
+            e.GetProperty("steps").GetInt32(),
+            e.GetProperty("tokens").EnumerateArray().Select(x => x.GetInt32()).ToArray(),
+            e.GetProperty("boxes").EnumerateArray().Select(x => x.GetSingle()).ToArray())).ToArray();
+    });
+
+    public static TheoryData<int> SlaNetCases() => new() { 0, 1 };
+
+    /// <summary>The synthetic ruled table of tools/make-slanet-golden.py, ImageNet-normalised, padded to 488x488.</summary>
+    internal static float[] SyntheticTable(int h, int w, int rows, int cols)
+    {
+        var img = new double[h * w];
+        Array.Fill(img, 255.0);
+        for (int r = 0; r <= rows; r++)
+        {
+            int y = Math.Min(h - 2, r * (h - 2) / rows);
+            for (int x = 0; x < w; x++) img[y * w + x] = img[(y + 1) * w + x] = 0;
+        }
+        for (int c = 0; c <= cols; c++)
+        {
+            int x = Math.Min(w - 2, c * (w - 2) / cols);
+            for (int y = 0; y < h; y++) img[y * w + x] = img[y * w + x + 1] = 0;
+        }
+        int ch = (h - 2) / rows, cw = (w - 2) / cols;
+        for (int r = 0; r < rows; r++)
+            for (int c = 0; c < cols; c++)
+            {
+                int y0 = r * (h - 2) / rows + ch / 3, x0 = c * (w - 2) / cols + cw / 5;
+                int y1 = Math.Min(h, y0 + Math.Max(2, ch / 4)), x1 = Math.Min(w, x0 + cw * (2 + (r * cols + c) % 3) / 6);
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++) img[y * w + x] = 40;
+            }
+        double[] mean = [0.485, 0.456, 0.406], std = [0.229, 0.224, 0.225];
+        var t = new float[3 * 488 * 488];
+        for (int k = 0; k < 3; k++)
+            for (int y = 0; y < h; y++)
+                for (int x = 0; x < w; x++) t[(k * 488 + y) * 488 + x] = (float)((img[y * w + x] / 255.0 - mean[k]) / std[k]);
+        return t;
+    }
+
+    /// <summary>Same number of decode steps, the same structure token at every step, cell boxes within tol.</summary>
+    private static void VerifySlaNet(SlaNetCase g, int[] boxShape, float[] boxes, int[] probShape, float[] probs, float tol, string what)
+    {
+        Assert.Equal([1, g.Steps, 8], boxShape);
+        Assert.Equal([1, g.Steps, 50], probShape);
+        for (int t = 0; t < g.Steps; t++)
+        {
+            int best = 0;
+            for (int j = 1; j < 50; j++) if (probs[t * 50 + j] > probs[t * 50 + best]) best = j;
+            Assert.True(best == g.Tokens[t], $"{what}: step {t} token {best} vs onnxruntime {g.Tokens[t]}");
+        }
+        for (int i = 0; i < g.Boxes.Length; i++)
+            Assert.True(Math.Abs(boxes[i] - g.Boxes[i]) <= tol, $"{what}: box value [{i}] {boxes[i]} vs onnxruntime {g.Boxes[i]}");
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(SlaNetCases))]
+    public void SlaNet_Cpu_MatchesOnnxRuntime(int index)
+    {
+        SlaNetCase g = s_slaNet.Value[index];
+        OnnxModel m = Load("SLANet_plus");
+        using var s = new InferenceSession(GraphCompiler.Compile(m, [1, 3, 488, 488]));
+        Assert.Equal(2, s.OutputCount);
+        SyntheticTable(g.H, g.W, g.Rows, g.Cols).CopyTo(s.Input);
+        s.Run();
+        VerifySlaNet(g, s.GetOutputShape(0), s.GetOutput(0).ToArray(), s.GetOutputShape(1), s.GetOutput(1).ToArray(), 1e-4f, "cpu");
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(SlaNetCases))]
+    public void SlaNet_Gpu_MatchesOnnxRuntime(int index)
+    {
+        SlaNetCase g = s_slaNet.Value[index];
+        OnnxModel m = Load("SLANet_plus");
+        float[] x = SyntheticTable(g.H, g.W, g.Rows, g.Cols);
+        bool ran = false;
+        VkBackend? be = null;
+        try { be = VkBackend.Default; _ = be.DeviceName; } catch { be = null; }
+        if (be is not null)
+        {
+            using VkInferenceSession s = be.NewSession(m, [1, 3, 488, 488]);
+            x.CopyTo(s.Input);
+            s.Run();
+            VerifySlaNet(g, s.GetOutputShape(0), s.GetOutput(0).ToArray(), s.GetOutputShape(1), s.GetOutput(1).ToArray(), 2e-3f, "vulkan");
+            ran = true;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            using MtlInferenceSession s = MetalBackend.Default.NewSession(m, [1, 3, 488, 488]);
+            x.CopyTo(s.Input);
+            s.Run();
+            VerifySlaNet(g, s.GetOutputShape(0), s.GetOutput(0).ToArray(), s.GetOutputShape(1), s.GetOutput(1).ToArray(), 2e-3f, "metal");
+            ran = true;
+        }
+        Skip.IfNot(ran, "no GPU device");
+    }
 }
