@@ -414,7 +414,13 @@ internal static unsafe partial class Ops
         if (op > EwOp.Div)
         {
             // min / max / pow / mod, comparisons and logic: the generic strided kernel
-            GenericOps.Binary(a, aShape, b, bShape, dst, outShape, op, act);
+            if (act is ActivationKind.None or ActivationKind.Relu or ActivationKind.Sigmoid)
+            {
+                int rk = outShape.Length;
+                fixed (float* qa = a, qb = b, qd = dst)
+                    Strided.BinaryAny(qa, Strided.BroadcastStrides(aShape, rk), qb, Strided.BroadcastStrides(bShape, rk), outShape, qd, op, act);
+            }
+            else GenericOps.Binary(a, aShape, b, bShape, dst, outShape, op, act);
             return;
         }
         int n = 1;

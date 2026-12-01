@@ -1,4 +1,5 @@
 using Sdcb.SimdOnnx.Engine;
+using Sdcb.SimdOnnx.Kernels;
 using Sdcb.SimdOnnx.Onnx;
 
 namespace Sdcb.SimdOnnx.Tests;
@@ -127,5 +128,86 @@ public class RawGraphTests
         x.CopyTo(s.Input);
         s.Run();
         Assert.Equal(x.Select(v => (float)Math.Truncate(v * 3f)).ToArray(), s.Output.ToArray());
+    }
+
+    /// <summary>
+    /// paddle2onnx's broadcast_tensors over constants (full_like + Add, PP-DocLayoutV3's mask grids): the expansion
+    /// is not folded into a huge constant but runs as runtime ops on the small inputs, with the same result.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LargeConstantBroadcast_StaysRuntime(bool nhwc)
+    {
+        const int n = 40, h = 200, w = 200;   // 1.6M elements > ConstFold.MaxElements
+        float[] grid = Enumerable.Range(0, h * w).Select(i => (float)(i % w)).ToArray();
+        OnnxModel m = OnnxModel.Load(new OnnxBuilder().Opset(13).Input("x", 1, n, h, w)
+            .Init("grid", grid, 1, 1, h, w).Init("zero", [0f]).InitI64("shape", [1, n, h, w], 4)
+            .Node("Expand", ["zero", "shape"], ["zeros"])
+            .Node("Cast", ["zeros"], ["zb"], ("to", 9))
+            .Node("Cast", ["zb"], ["zf"], ("to", 1))
+            .Node("Add", ["grid", "zf"], ["g"])                  // [1, n, h, w], all-constant
+            .Node("Greater", ["x", "g"], ["gt"])
+            .Node("Where", ["gt", "x", "g"], ["out"])
+            .Output("out").Build());
+        ExecPlan plan = GraphCompiler.Compile(m, [1, n, h, w], new CompileOptions(nhwc));
+        long biggestConst = plan.Values.Where(v => v.IsConst).Select(v => (long)(v.Floats?.Length ?? 0) + (v.Ints?.Length ?? 0)).Max();
+        Assert.True(biggestConst <= h * w, $"a {biggestConst}-element constant was folded");
+        using var s = new InferenceSession(plan);
+        float[] x = Data(n * h * w, 3).Select(v => v * 70f + 100f).ToArray();
+        x.CopyTo(s.Input);
+        s.Run();
+        float[] expected = new float[x.Length];
+        for (int i = 0; i < x.Length; i++)
+        {
+            float g = i % w;
+            expected[i] = x[i] > g ? x[i] : g;
+        }
+        Assert.Equal(expected, s.Output.ToArray());
+    }
+
+    /// <summary>The coalesced comparison / select / integer-cast kernels against a scalar reference, over the
+    /// broadcast patterns they special-case (full, scalar, row vector, zero stride) and odd lengths.</summary>
+    [Theory]
+    [InlineData("Less")]
+    [InlineData("Greater")]
+    [InlineData("Equal")]
+    [InlineData("LessOrEqual")]
+    [InlineData("GreaterOrEqual")]
+    [InlineData("And")]
+    [InlineData("Or")]
+    public void BroadcastCompare_MatchesReference(string op)
+    {
+        foreach ((int[] a, int[] b) in new (int[], int[])[]
+                 { ([3, 37, 41], [3, 37, 41]), ([3, 37, 41], [1]), ([1], [3, 37, 41]), ([3, 37, 41], [1, 1, 41]), ([3, 1, 41], [3, 37, 1]) })
+        {
+            int[] o = a.Length >= b.Length ? (int[])a.Clone() : (int[])b.Clone();
+            for (int i = 0; i < o.Length; i++) o[i] = Math.Max(a.Length == o.Length ? a[i] : 1, b.Length == o.Length ? b[i] : 1);
+            int na = a.Aggregate(1, (x, y) => x * y), nb = b.Aggregate(1, (x, y) => x * y);
+            float[] av = Enumerable.Range(0, na).Select(i => (float)(i * 7 % 5)).ToArray();
+            float[] bv = Enumerable.Range(0, nb).Select(i => (float)(i * 3 % 4)).ToArray();
+            OnnxModel m = OnnxModel.Load(new OnnxBuilder().Opset(13).Input("x", a).Init("b", bv, b)
+                .Node(op, ["x", "b"], ["c"]).Node("Cast", ["c"], ["cb"], ("to", 9))
+                .Node("Where", ["cb", "x", "b"], ["out"]).Output("out").Build());
+            using var s = new InferenceSession(GraphCompiler.Compile(m, a, new CompileOptions(Nhwc: false)));
+            av.CopyTo(s.Input);
+            s.Run();
+            int[] sa = GenericOps.BroadcastStrides(a, o.Length), sb = GenericOps.BroadcastStrides(b, o.Length);
+            int total = o.Aggregate(1, (x, y) => x * y);
+            float[] expected = new float[total];
+            for (int i = 0; i < total; i++)
+            {
+                int rem = i, ia = 0, ib = 0;
+                for (int d = o.Length - 1; d >= 0; d--) { int k = rem % o[d]; rem /= o[d]; ia += k * sa[d]; ib += k * sb[d]; }
+                float x = av[ia], y = bv[ib];
+                bool c = op switch
+                {
+                    "Less" => x < y, "Greater" => x > y, "Equal" => x == y, "LessOrEqual" => x <= y,
+                    "GreaterOrEqual" => x >= y, "And" => x != 0 && y != 0, _ => x != 0 || y != 0,
+                };
+                expected[i] = c ? x : y;
+            }
+            Assert.Equal(expected, s.Output.ToArray());
+        }
     }
 }

@@ -1617,6 +1617,81 @@ internal static partial class GraphCompiler
             return true;
         }
 
+        /// <summary>
+        /// A broadcast over constants (x + zeros, Expand, Where, Tile, ConstantOfShape) whose result is larger than
+        /// <see cref="ConstFold.MaxElements"/> and than every input: folding it would materialize (and keep, per
+        /// plan) a tensor the runtime op produces from the small inputs on the fly. paddle2onnx's
+        /// broadcast_tensors (full_like + add over mask-sized [N, 300, 200, 200] grids in PP-DocLayoutV3) are
+        /// the case: folding them took gigabytes at compile time. Such nodes run as runtime ops instead.
+        /// </summary>
+        private bool FoldWouldExpand(OnnxNodeData n)
+        {
+            if (!ExpandingOps.Contains(n.OpType)) return false;
+            long biggest = 0;
+            int[]? shape = null;
+            for (int i = 0; i < n.Inputs.Count; i++)
+            {
+                if (n.Inputs[i].Length == 0) continue;
+                CValue v = V(Input(i, n));
+                biggest = Math.Max(biggest, v.ElementCount);
+                if (n.OpType is "Expand" or "Tile" && i > 0) continue;
+                if (n.OpType == "Where" || i == 0 || ElementwiseOps.Contains(n.OpType))
+                    shape = shape is null ? v.Shape : BroadcastShapeOrNull(shape, v.Shape);
+                if (shape is null) return false;
+            }
+            long elems;
+            switch (n.OpType)
+            {
+                case "Expand":
+                {
+                    long[]? t = V(Input(1, n)).Ints;
+                    if (t is null || shape is null) return false;
+                    int[]? b = BroadcastShapeOrNull(shape, Array.ConvertAll(t, d => (int)Math.Clamp(d, 0, int.MaxValue)));
+                    if (b is null) return false;
+                    elems = b.Aggregate(1L, (a, d) => a * d);
+                    break;
+                }
+                case "Tile":
+                {
+                    long[]? reps = V(Input(1, n)).Ints;
+                    if (reps is null || shape is null) return false;
+                    elems = V(Input(0, n)).ElementCount;
+                    foreach (long r in reps) elems *= Math.Max(r, 0);
+                    break;
+                }
+                default:
+                    if (shape is null) return false;
+                    elems = shape.Aggregate(1L, (a, d) => a * d);
+                    break;
+            }
+            return elems > ConstFold.MaxElements && elems > biggest;
+        }
+
+        private static readonly HashSet<string> ElementwiseOps = new(StringComparer.Ordinal)
+        {
+            "Add", "Sub", "Mul", "Div", "Mod", "Pow", "Min", "Max", "Sum", "Equal", "Less", "Greater", "LessOrEqual",
+            "GreaterOrEqual", "And", "Or", "Xor",
+        };
+
+        private static readonly HashSet<string> ExpandingOps = new(ElementwiseOps, StringComparer.Ordinal)
+        {
+            "Where", "Expand", "Tile",
+        };
+
+        private static int[]? BroadcastShapeOrNull(int[] a, int[] b)
+        {
+            int r = Math.Max(a.Length, b.Length);
+            int[] o = new int[r];
+            for (int i = 0; i < r; i++)
+            {
+                int da = i < r - a.Length ? 1 : a[i - (r - a.Length)];
+                int db = i < r - b.Length ? 1 : b[i - (r - b.Length)];
+                if (da != db && da != 1 && db != 1) return null;
+                o[i] = da == 1 ? db : da;
+            }
+            return o;
+        }
+
         /// <summary>Evaluates a node over constant inputs (<see cref="ConstFold"/>) and binds its outputs as constants.</summary>
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private void Fold(OnnxNodeData n)
@@ -1734,7 +1809,7 @@ internal static partial class GraphCompiler
 
             // constant folding: every present input is a compile-time constant (weights, folded shape math), or a
             // host value (a loop counter: folded over its stand-in, re-evaluated by the host)
-            if (ConstFold.Ops.Contains(op) && AllInputsConst(n))
+            if (ConstFold.Ops.Contains(op) && AllInputsConst(n) && !FoldWouldExpand(n))
             {
                 Fold(n);
                 return;

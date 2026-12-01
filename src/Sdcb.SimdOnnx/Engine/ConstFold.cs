@@ -35,8 +35,9 @@ internal static class ConstFold
         "ArgMax", "ArgMin",
     };
 
-    /// <summary>Largest folded result kept (elements); bigger results stay runtime ops.</summary>
-    public const long MaxElements = 1 << 22;
+    /// <summary>Largest broadcast result folded (elements); bigger expansions of smaller constants stay
+    /// runtime ops (see GraphCompiler.FoldWouldExpand).</summary>
+    public const long MaxElements = 1 << 20;
 
     public static bool IsFloatType(int dt) => dt is OnnxTensorData.TypeFloat or OnnxTensorData.TypeFloat16 or OnnxTensorData.TypeDouble;
 

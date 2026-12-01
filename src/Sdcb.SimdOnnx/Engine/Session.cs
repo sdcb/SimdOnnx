@@ -198,7 +198,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                 Span<float> d = GetSpan(n.Out[0]);
                 // the vectorised math kernels cover Exp .. Pow; the integer / logic kinds (Trunc, Not, Bool, ...) are scalar
                 if (p.Kind <= UnaryKind.Pow) { fixed (float* sp = s, dp = d) MathOps.Unary(sp, dp, d.Length, p.Kind, p.Arg); }
-                else GenericOps.Unary(s, d, p.Kind, p.Arg);
+                else { fixed (float* sp = s, dp = d) Strided.Unary(sp, dp, d.Length, p.Kind, p.Arg); }
                 break;
             }
             case ExecOp.Reduce:
@@ -212,9 +212,14 @@ internal sealed unsafe class InferenceSession : IDisposable
             }
             case ExecOp.Loop: RunLoop(n); break;
             case ExecOp.Where:
-                GenericOps.Where(GetIn(n.In[0]), PhysAligned(n.In[0], n.Out[0]), GetIn(n.In[1]), PhysAligned(n.In[1], n.Out[0]),
-                    GetIn(n.In[2]), PhysAligned(n.In[2], n.Out[0]), GetSpan(n.Out[0]), values[n.Out[0]].PhysShape);
+            {
+                int[] os = values[n.Out[0]].PhysShape;
+                fixed (float* c = GetIn(n.In[0]), x = GetIn(n.In[1]), y = GetIn(n.In[2]), d = GetSpan(n.Out[0]))
+                    Strided.Where(c, Strided.BroadcastStrides(PhysAligned(n.In[0], n.Out[0]), os.Length),
+                        x, Strided.BroadcastStrides(PhysAligned(n.In[1], n.Out[0]), os.Length),
+                        y, Strided.BroadcastStrides(PhysAligned(n.In[2], n.Out[0]), os.Length), os, d);
                 break;
+            }
             case ExecOp.HardSwish: Ops.Activation(GetIn(n.In[0]), GetSpan(n.Out[0]), ActivationKind.HardSwish); break;
             case ExecOp.Swish: Ops.Activation(GetIn(n.In[0]), GetSpan(n.Out[0]), ActivationKind.Swish); break;
             case ExecOp.LeakyRelu or ExecOp.Tanh or ExecOp.Clip:
