@@ -314,7 +314,6 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         _steps = [];
         int[] loopNodes = _plan.Nodes.Select((n, i) => (n, i)).Where(x => x.n.Op == ExecOp.Loop).Select(x => x.i).ToArray();
         int from = 0;
-        if (Environment.GetEnvironmentVariable("SIMDONNX_LOOP_DEBUG") == "1") Console.Error.WriteLine($"[loop] segments: {loopNodes.Length} loops, {_graph.Dispatches.Length} dispatches");
         foreach (int li in loopNodes)
         {
             IntPtr cmd = RecordRange(from, _graph.NodeRanges[li].start, first: from == 0, last: false);
@@ -323,9 +322,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
             _steps.Add((IntPtr.Zero, exec));
             from = _graph.NodeRanges[li].start + _graph.NodeRanges[li].count;
         }
-        if (Environment.GetEnvironmentVariable("SIMDONNX_LOOP_DEBUG") == "1") Console.Error.WriteLine($"[loop] tail segment {from}..{_graph.Dispatches.Length}");
         _steps.Add((RecordRange(from, _graph.Dispatches.Length, first: from == 0, last: true), null));
-        if (Environment.GetEnvironmentVariable("SIMDONNX_LOOP_DEBUG") == "1") Console.Error.WriteLine("[loop] segments recorded");
     }
 
     /// <summary>One command buffer: (stage-in,) dispatches [from, to), (stage-out).</summary>

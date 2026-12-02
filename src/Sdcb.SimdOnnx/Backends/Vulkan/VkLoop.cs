@@ -8,7 +8,8 @@ namespace Sdcb.SimdOnnx.Backends.Vulkan;
 /// recorded as segments around the loops; a loop runs its body graph once per iteration into a command buffer of
 /// <see cref="LoopP.Batch"/> iterations, followed by a gated commit of the carried values and of the iteration's scan
 /// row, then a gate that ends the loop when the body's condition turns false. Iterations past the end stay in the
-/// command buffer but write nothing. The host side of the loop (counters, write positions, the trip bound) is
+/// command buffer: their body dispatches still run, but the gated commits write nothing, so the loop's finals are
+/// read from the committed carried inputs. The host side of the loop (counters, write positions, the trip bound) is
 /// iteration-only, so it is computed here for every trip before the first submit.
 ///
 /// Command buffers are submitted one batch at a time and the gate's state is read back between batches, so an early
@@ -55,37 +56,17 @@ internal sealed unsafe class VkLoopExec
         if (_p.Body is not { } body) throw new NotSupportedException("Vulkan: a loop without device work is not supported here.");
         _body = body;
         if (!_dev.PushDescriptors) throw new NotSupportedException("Vulkan: loops need VK_KHR_push_descriptor.");
-        if (_p.MaxTrips < 0) throw new NotSupportedException($"Loop '{node.Name}': unbounded trip count.");
         _bodyGraph = session.Graph.BodyGraph(node, _p);
         _es = _bodyGraph.Es;
         _batch = Math.Max(1, _p.Batch);
 
         // ---- host schedule: the counter side of every trip (independent of the device) ----
-        int bound = (int)_p.MaxTrips;
-        _after = new ConstTensor[bound + 1][];
-        _hostInPerTrip = new float[bound][];
-        _after[0] = _p.InitialCarried();
-        _trips = 0;
-        for (int t = 0; t < bound; t++)
-        {
-            var env = _p.IterationEnv(t, _after[t]);
-            _hostInPerTrip[t] = p_Flatten(env);
-            _after[t + 1] = _p.Next(env);
-            _trips = t + 1;
-            if (!_p.HostContinues(env)) break;
-        }
-        _hostOff = new int[_p.HostInputs.Length];
-        int off = 0;
-        for (int k = 0; k < _p.HostInputs.Length; k++)
-        {
-            _hostOff[k] = off;
-            off += _hostInPerTrip.Length > 0 && _hostInPerTrip[0] is { } f0 && k < _p.HostInputs.Length
-                ? (int)_p.Host.Proxies[_p.HostInputs[k]].Count : 1;
-            if (_hostInPerTrip.Length == 0) break;
-        }
-        _hostPerTrip = off;
-        for (int k = 0; k < _p.HostInputs.Length; k++)
-            Dbg($"host input {k} '{_p.HostInputs[k]}' proxy={_p.Host.Proxies[_p.HostInputs[k]].Count} slot={_hostOff[k]} bodyIn=[{string.Join(',', _body.Values[_body.Inputs[_p.DeviceCarried + _p.OuterRefs + k]].Shape)}]");
+        LoopSchedule sch = _p.Schedule("Vulkan", node.Name);
+        _after = sch.After;
+        _hostInPerTrip = sch.HostInPerTrip;
+        _hostOff = sch.HostOffsets;
+        _hostPerTrip = sch.HostPerTrip;
+        _trips = sch.Trips;
 
         // ---- device buffers ----
         _arena = _dev.NewStorageBuffer(_bodyGraph.ArenaBytes + 64, hostVisible: false);
@@ -127,41 +108,13 @@ internal sealed unsafe class VkLoopExec
         for (int i = 0; i < _bodyBinds.Length; i++)
             _bodyBinds[i] = _bodyGraph.Dispatches[i].Binds.Select(ResolveBody).ToArray();
         _batches = new IntPtr?[(_trips + _batch - 1) / _batch];
-        Dbg("ctor buffers ready");
         Monitor.Enter(_dev.Sync);
         try
         {
             _entry = RecordEntry();
-            Dbg("entry recorded");
             _exit = RecordExit();
-            Dbg("exit recorded");
         }
         finally { Monitor.Exit(_dev.Sync); }
-    }
-
-    private static void Dbg(string s)
-    {
-        if (Environment.GetEnvironmentVariable("SIMDONNX_LOOP_DEBUG") == "1") { Console.Error.WriteLine("[loop] " + s); Console.Error.Flush(); }
-    }
-
-    private float[] p_Flatten(Dictionary<string, ConstTensor> env)
-    {
-        if (_p.HostInputs.Length == 0) return [];
-        float[] r = new float[HostInputElems()];
-        int o = 0;
-        foreach (string h in _p.HostInputs)
-        {
-            ConstTensor t = env[h];
-            for (int i = 0; i < t.Data.Length; i++) r[o++] = (float)t.Data[i];
-        }
-        return r;
-    }
-
-    private int HostInputElems()
-    {
-        int n = 0;
-        foreach (string h in _p.HostInputs) n += (int)_p.Host.Proxies[h].Count;
-        return n;
     }
 
     private int HostFinalElems()
@@ -284,7 +237,6 @@ internal sealed unsafe class VkLoopExec
         IntPtr cmd = _dev.NewCommandBuffer();
         Begin(_dev, cmd);
         int fi = 0;
-        int carriedBase = _p.CondOutput >= 0 ? 1 : 0;
         for (int k = 0; k < _p.Outs.Length; k++)
         {
             LoopOut o = _p.Outs[k];
@@ -293,7 +245,8 @@ internal sealed unsafe class VkLoopExec
             switch (o.Kind)
             {
                 case LoopOutKind.DeviceCarried:
-                    Copy(cmd, _arena, BodyElem(_body.Outputs[carriedBase + o.Index]), _s.Arena, OuterElem(ov), n, always: true);
+                    // the committed state: body outputs of iterations past the stop were overwritten by the no-op tail
+                    Copy(cmd, _arena, BodyElem(_body.Inputs[o.Index]), _s.Arena, OuterElem(ov), n, always: true);
                     break;
                 case LoopOutKind.HostCarried:
                 case LoopOutKind.PostFeed:
@@ -381,15 +334,13 @@ internal sealed unsafe class VkLoopExec
             _hostIn.Unmap();
             _hostIn.Flush(0, bytes);
         }
-        Dbg($"run: {_trips} trips, {_hostPerTrip} host elems/trip");
         _dev.Submit(_entry, _s.Fence);
         _dev.WaitFence(_s.Fence);
-        Dbg("entry done");
         int trips = 0;
         for (int b = 0; b < _batches.Length; b++)
         {
-            IntPtr cmd = _batches[b] ??= RecordBatch(b);
-            Dbg($"batch {b} recorded ({_bodyGraph.Dispatches.Length} dispatches x{Math.Min(_batch, _trips - b * _batch)})");
+            IntPtr cmd;
+            lock (_dev.Sync) cmd = _batches[b] ??= RecordBatch(b);   // the command pool is device-shared
             _dev.Submit(cmd, _s.Fence);
             _dev.WaitFence(_s.Fence);
             _state.Invalidate(0, 8);
@@ -424,10 +375,13 @@ internal sealed unsafe class VkLoopExec
 
     internal void Dispose()
     {
-        for (int b = 0; b < _batches.Length; b++)
-            if (_batches[b] is { } c) _dev.FreeCommandBuffer(c);
-        _dev.FreeCommandBuffer(_entry);
-        _dev.FreeCommandBuffer(_exit);
+        lock (_dev.Sync)
+        {
+            for (int b = 0; b < _batches.Length; b++)
+                if (_batches[b] is { } c) _dev.FreeCommandBuffer(c);
+            _dev.FreeCommandBuffer(_entry);
+            _dev.FreeCommandBuffer(_exit);
+        }
         _state.Unmap();
         _arena.Free();
         _state.Free();

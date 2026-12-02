@@ -43,7 +43,7 @@ internal static partial class GraphCompiler
 
         private static CValue HostValue(string name, ConstTensor t, ExecNode? loop) => t.IsFloat
             ? new CValue { Name = name, Shape = t.Shape, DType = 1, Floats = Array.ConvertAll(t.Data, e => (float)e), Host = true, HostLoop = loop }
-            : new CValue { Name = name, Shape = t.Shape, DType = t.DType, Ints = Array.ConvertAll(t.Data, e => (long)e), Host = true, HostLoop = loop };
+            : new CValue { Name = name, Shape = t.Shape, DType = t.DType, Ints = Array.ConvertAll(t.Data, ConstTensor.ToLong), Host = true, HostLoop = loop };
 
         /// <summary>After <see cref="Fold"/> of a node over host operands: its outputs are host values and the host
         /// program gets the step.</summary>
@@ -77,9 +77,8 @@ internal static partial class GraphCompiler
         private static int[] ParamPositions(string op) => op switch
         {
             "Slice" => [1, 2, 3, 4],
-            "Reshape" or "Expand" or "Tile" or "Squeeze" or "Unsqueeze" or "Split" or "TopK" or "CumSum" or "Upsample"
-                or "ReduceSum" or "ReduceMean" or "ReduceMax" or "ReduceMin" or "ReduceProd" or "ReduceL1" or "ReduceL2"
-                or "ReduceLogSumExp" or "ReduceSumSquare" => [1],
+            "Reshape" or "Expand" or "Tile" or "Squeeze" or "Unsqueeze" or "Split" or "TopK"
+                or "ReduceSum" or "ReduceMean" or "ReduceMax" or "ReduceMin" => [1],
             "Pad" or "Resize" => [1, 2, 3],
             "Clip" or "OneHot" => [1, 2],
             "ConstantOfShape" => [0],
@@ -516,13 +515,15 @@ internal static partial class GraphCompiler
                     throw new NotSupportedException($"Loop '{n.Name}': carried '{hin}' changes shape across iterations.");
 
             // ---- trip bound: the host simulates its side of the condition (counters) ----
+            // The simulation also gives the post-loop proxies of host carried values. It runs at most Cap trips: a
+            // large M (torch exports while loops with M = INT64_MAX) bounds the loop without being simulated.
             ConstTensor[] hostFinal = p.InitialCarried();
             long maxTrips = tripCount;
             if (!condInit) maxTrips = 0;
-            else if (p.HostCond is not null || p.HostBound is not null || tripCount >= 0)
+            else if (p.HostCond is not null || p.HostBound is not null || p.HostCarried.Length > 0)
             {
-                const long Cap = 1 << 20;
-                long cap = tripCount >= 0 ? tripCount : Cap, t = 0;
+                const long Cap = LoopP.MaxScheduledTrips;
+                long cap = tripCount >= 0 ? Math.Min(tripCount, Cap) : Cap, t = 0;
                 bool ended = false;
                 while (t < cap)
                 {
@@ -531,7 +532,7 @@ internal static partial class GraphCompiler
                     t++;
                     if (!p.HostContinues(env)) { ended = true; break; }
                 }
-                maxTrips = ended || tripCount >= 0 ? t : -1;
+                maxTrips = ended ? t : tripCount;   // tripCount: M, or -1 when absent (unbounded)
             }
             p.MaxTrips = maxTrips;
 
@@ -571,6 +572,10 @@ internal static partial class GraphCompiler
                 string on = nc + k < n.Outputs.Count ? n.Outputs[nc + k] : "";
                 if (on.Length == 0 || !_outerReads.Contains(on)) continue;
                 if (maxTrips < 0) throw new NotSupportedException($"Loop '{n.Name}': scan outputs need a bounded trip count.");
+                long rowElems = br.ScanShapes[k].Aggregate(1L, (a, b) => a * b);
+                if (maxTrips > int.MaxValue || maxTrips * rowElems > int.MaxValue)
+                    throw new NotSupportedException(
+                        $"Loop '{n.Name}': scan output '{on}' needs {maxTrips} rows; the trip bound is too large to preallocate.");
                 int[] shape = [(int)maxTrips, .. br.ScanShapes[k]];
                 int elems = Math.Max(1, shape.Aggregate(1, (a, b) => a * b));
                 outs.Add(AddValue(new CValue { Name = on, Shape = shape, DType = 1, Buf = NewBuf(elems) }));

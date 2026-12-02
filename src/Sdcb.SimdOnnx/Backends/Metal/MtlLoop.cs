@@ -8,7 +8,8 @@ namespace Sdcb.SimdOnnx.Backends.Metal;
 /// graph is encoded as segments around the loops. Loop entry and exit are host copies (Metal buffers are shared), so
 /// only the per-iteration host inputs and the gated commits of an iteration need kernels: a batch of
 /// <see cref="LoopP.Batch"/> iterations is encoded into one command buffer, committed, and the gate's state read back
-/// on the host. Iterations past the loop's end stay in the batch but write nothing.
+/// on the host. Iterations past the loop's end stay in the batch: their body still runs, but the gated commits
+/// write nothing, so the finals are read from the committed carried inputs.
 /// </summary>
 internal sealed unsafe class MtlLoopExec
 {
@@ -42,32 +43,16 @@ internal sealed unsafe class MtlLoopExec
         _p = (LoopP)node.P!;
         _plan = session.ThePlan;
         _body = _p.Body ?? throw new NotSupportedException("Metal: a loop without device work is not supported here.");
-        if (_p.MaxTrips < 0) throw new NotSupportedException($"Loop '{node.Name}': unbounded trip count.");
         _bodyGraph = session.Graph.BodyGraph(node, _p);
         _es = _bodyGraph.Es;
         _batch = Math.Max(1, _p.Batch);
 
-        int bound = (int)_p.MaxTrips;
-        _after = new ConstTensor[bound + 1][];
-        _hostInPerTrip = new float[bound][];
-        _after[0] = _p.InitialCarried();
-        _trips = 0;
-        for (int t = 0; t < bound; t++)
-        {
-            var env = _p.IterationEnv(t, _after[t]);
-            _hostInPerTrip[t] = Flatten(env);
-            _after[t + 1] = _p.Next(env);
-            _trips = t + 1;
-            if (!_p.HostContinues(env)) break;
-        }
-        _hostOff = new int[_p.HostInputs.Length];
-        int off = 0;
-        for (int k = 0; k < _p.HostInputs.Length; k++)
-        {
-            _hostOff[k] = off;
-            off += (int)_p.Host.Proxies[_p.HostInputs[k]].Count;
-        }
-        _hostPerTrip = off;
+        LoopSchedule sch = _p.Schedule("Metal", node.Name);
+        _after = sch.After;
+        _hostInPerTrip = sch.HostInPerTrip;
+        _hostOff = sch.HostOffsets;
+        _hostPerTrip = sch.HostPerTrip;
+        _trips = sch.Trips;
 
         _arena = _dev.NewBuffer((nuint)(_bodyGraph.ArenaBytes + 64));
         _state = _dev.NewBuffer(16);
@@ -94,20 +79,6 @@ internal sealed unsafe class MtlLoopExec
                 at += data.Length;
             }
         }
-    }
-
-    private float[] Flatten(Dictionary<string, ConstTensor> env)
-    {
-        int n = 0;
-        foreach (string h in _p.HostInputs) n += (int)_p.Host.Proxies[h].Count;
-        float[] r = new float[n];
-        int o = 0;
-        foreach (string h in _p.HostInputs)
-        {
-            ConstTensor t = env[h];
-            for (int i = 0; i < t.Data.Length; i++) r[o++] = (float)t.Data[i];
-        }
-        return r;
     }
 
     private void WriteStored(byte* dst, float[] data)
@@ -143,7 +114,6 @@ internal sealed unsafe class MtlLoopExec
         byte* outer = (byte*)_s.Arena.Contents;
         ConstTensor[] hc = _after[Math.Min(trips, _after.Length - 1)];
         State.Finish(_plan, _node, trips, hc);
-        int carriedBase = _p.CondOutput >= 0 ? 1 : 0;
         for (int k = 0; k < _p.Outs.Length; k++)
         {
             LoopOut o = _p.Outs[k];
@@ -153,7 +123,8 @@ internal sealed unsafe class MtlLoopExec
             switch (o.Kind)
             {
                 case LoopOutKind.DeviceCarried:
-                    Buffer.MemoryCopy(body + (long)BodyElem(_body.Outputs[carriedBase + o.Index]) * _es, dst, n * _es, n * _es);
+                    // the committed state: body outputs of iterations past the stop were overwritten by the no-op tail
+                    Buffer.MemoryCopy(body + (long)BodyElem(_body.Inputs[o.Index]) * _es, dst, n * _es, n * _es);
                     break;
                 case LoopOutKind.HostCarried:
                     WriteStored(dst, hc[o.Index].Data.Select(d => (float)d).ToArray());

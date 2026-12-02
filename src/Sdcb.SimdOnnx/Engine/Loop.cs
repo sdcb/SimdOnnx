@@ -240,7 +240,60 @@ internal sealed class LoopP
     }
 
     public ConstTensor[] InitialCarried() => HostCarried.Select(h => h.Init).ToArray();
+
+    /// <summary>Elements of one trip's host inputs (<see cref="HostInputs"/> back to back).</summary>
+    public int HostInputElems()
+    {
+        int n = 0;
+        foreach (string h in HostInputs) n += checked((int)Host.Proxies[h].Count);
+        return n;
+    }
+
+    /// <summary>
+    /// The host side of every trip, for a GPU executor that writes it before the first submit: the host carried
+    /// state after t iterations (<c>After[0]</c> = initial), each trip's flattened host inputs, each host input's
+    /// element offset inside a trip, and the host trip bound (the trips before the host condition / bound ends the
+    /// loop, at most <see cref="MaxTrips"/>).
+    /// </summary>
+    public LoopSchedule Schedule(string backend, string loopName)
+    {
+        if (MaxTrips < 0) throw new NotSupportedException($"{backend}: Loop '{loopName}' has an unbounded trip count.");
+        if (MaxTrips > MaxScheduledTrips)
+            throw new NotSupportedException(
+                $"{backend}: Loop '{loopName}' may run {MaxTrips} times; a GPU loop needs a bound of at most {MaxScheduledTrips} trips.");
+        int bound = (int)MaxTrips;
+        var after = new List<ConstTensor[]>(Math.Min(bound, 1024) + 1) { InitialCarried() };
+        var perTrip = new List<float[]>(Math.Min(bound, 1024));
+        int perTripElems = HostInputElems();
+        for (int t = 0; t < bound; t++)
+        {
+            Dictionary<string, ConstTensor> env = IterationEnv(t, after[t]);
+            float[] row = new float[perTripElems];
+            int o = 0;
+            foreach (string h in HostInputs)
+            {
+                ConstTensor v = env[h];
+                for (int i = 0; i < v.Data.Length; i++) row[o++] = (float)v.Data[i];
+            }
+            perTrip.Add(row);
+            after.Add(Next(env));
+            if (!HostContinues(env)) break;
+        }
+        var offsets = new int[HostInputs.Length];
+        for (int k = 0, off = 0; k < HostInputs.Length; k++)
+        {
+            offsets[k] = off;
+            off += (int)Host.Proxies[HostInputs[k]].Count;
+        }
+        return new LoopSchedule(after.ToArray(), perTrip.ToArray(), offsets, perTripElems, perTrip.Count);
+    }
+
+    /// <summary>Largest trip bound a GPU executor schedules up front (every trip's host inputs are staged).</summary>
+    public const int MaxScheduledTrips = 1 << 20;
 }
+
+/// <summary>The host side of a loop's trips (see <see cref="LoopP.Schedule"/>).</summary>
+internal sealed record LoopSchedule(ConstTensor[][] After, float[][] HostInPerTrip, int[] HostOffsets, int HostPerTrip, int Trips);
 
 /// <summary>What an output of a <see cref="ExecOp.Loop"/> node holds.</summary>
 internal readonly record struct LoopOut(LoopOutKind Kind, int Index, string Name);
