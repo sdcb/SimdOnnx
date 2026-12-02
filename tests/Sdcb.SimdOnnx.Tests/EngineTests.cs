@@ -210,6 +210,36 @@ public class EngineTests
         float scale = want.Max(MathF.Abs);
         Assert.True(max < 1e-4f * scale, $"winograd max diff {max} (|out| max {scale})");
     }
+
+    [Fact]
+    public void ToLong_Saturates()
+    {
+        Assert.Equal(long.MaxValue, ConstTensor.ToLong(9223372036854775807.0));
+        Assert.Equal(long.MaxValue, ConstTensor.ToLong(1e30));
+        Assert.Equal(long.MinValue, ConstTensor.ToLong(-1e30));
+        Assert.Equal(0, ConstTensor.ToLong(double.NaN));
+        Assert.Equal(-7, ConstTensor.ToLong(-7.9));
+        Assert.Equal(1L << 40, ConstTensor.ToLong(1L << 40));
+    }
+
+    // a folded Concat of Slice ends holding INT64_MAX (folding goes through doubles): .NET Framework's double->long
+    // cast turned 2^63 into long.MinValue, an empty slice
+    [Fact]
+    public void FoldedInt64MaxSliceEnd_KeepsTheAxis()
+    {
+        byte[] b = new OnnxBuilder().Opset(13).Input("x", 2, 4)
+            .InitI64("st", [0, 1], 2).InitI64("big", [long.MaxValue], 1).InitI64("ax", [0, 1], 2).InitI64("two", [2], 1)
+            .Node("Concat", ["two", "big"], ["en"], ("axis", 0))
+            .Node("Slice", ["x", "st", "en", "ax"], ["y"])
+            .Output("y").Build();
+        ExecPlan plan = GraphCompiler.Compile(OnnxModel.Load(b), [2, 4]);
+        using var s = new InferenceSession(plan);
+        float[] x = [0, 1, 2, 3, 4, 5, 6, 7];
+        x.CopyTo(s.Input);
+        s.Run();
+        Assert.Equal([2, 3], s.GetOutputShape(0));
+        Assert.Equal([1f, 2, 3, 5, 6, 7], s.Output.ToArray());
+    }
 }
 
 internal static class RngExt

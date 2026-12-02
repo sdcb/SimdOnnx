@@ -165,6 +165,95 @@ public class LoopTests
         }
     }
 
+    // acc' = acc + x, a device value the device condition (acc' < th) reads; M bounds the trips. Iterations of the
+    // GPU batch past the stop still run the body, so its outputs move on: the final must be the committed acc.
+    private static OnnxModel DeviceCarriedModel(long m, bool cond0)
+    {
+        var body = new OnnxBuilder()
+            .InputT("i", Int64).InputT("c", Bool).Input("acc", 1, 1)
+            .Node("Add", ["acc", "x"], ["acc2"])
+            .Node("Less", ["acc2", "th"], ["dc"])
+            .Node("Squeeze", ["dc"], ["c2"])
+            .Output("c2").Output("acc2");
+        byte[] b = new OnnxBuilder().Opset(13).Input("x", 1, 1).Input("th", 1, 1)
+            .InitI64("M", [m]).InitBool("cond", [cond0]).Init("acc0", [0.5f], 1, 1)
+            .Node("Loop", ["M", "cond", "acc0"], ["accF"], ("body", body))
+            .Output("accF").Build();
+        return OnnxModel.Load(b);
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void DeviceCarried_FinalIsCommittedState(string backend)
+    {
+        // x 1, th 3.7: acc' 1.5, 2.5, 3.5, 4.5 (stop) -> 4.5 after 4 of the 16 batched trips
+        var outs = Run(backend, DeviceCarriedModel(10, true), [1, 1], [[1f], [3.7f]]);
+        Near(backend, "accF stop", [4.5f], outs[0].Data, [1, 1], outs[0].Shape);
+        // th 100: M = 10 ends it
+        outs = Run(backend, DeviceCarriedModel(10, true), [1, 1], [[1f], [100f]]);
+        Near(backend, "accF M", [10.5f], outs[0].Data, [1, 1], outs[0].Shape);
+    }
+
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void ZeroTripLoop_ReturnsInitialState(string backend)
+    {
+        var outs = Run(backend, DeviceCarriedModel(10, false), [1, 1], [[1f], [100f]]);
+        Near(backend, "cond false", [0.5f], outs[0].Data, [1, 1], outs[0].Shape);
+        outs = Run(backend, DeviceCarriedModel(0, true), [1, 1], [[1f], [100f]]);
+        Near(backend, "M 0", [0.5f], outs[0].Data, [1, 1], outs[0].Shape);
+    }
+
+    // torch exports while loops with M = INT64_MAX: compiling must not simulate that many trips
+    [Fact]
+    public void HugeTripCount_DeviceConditionOnly()
+    {
+        OnnxModel m = DeviceCarriedModel(long.MaxValue, true);
+        ExecPlan plan = GraphCompiler.Compile(m, [1, 1]);
+        Assert.Equal(long.MaxValue, ((LoopP)plan.Nodes.Single(n => n.Op == ExecOp.Loop).P!).MaxTrips);
+        var outs = Run("cpu", m, [1, 1], [[1f], [3.7f]]);
+        Near("cpu", "accF", [4.5f], outs[0].Data, [1, 1], outs[0].Shape);
+        // a GPU schedules every trip up front: refused with a clear message
+        var p = (LoopP)plan.Nodes.Single(n => n.Op == ExecOp.Loop).P!;
+        var ex = Assert.Throws<NotSupportedException>(() => p.Schedule("Vulkan", "loop"));
+        Assert.Contains("bound", ex.Message);
+    }
+
+    // If under a constant condition: the chosen branch as it is, whatever the other branch's shape
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void If_ConstantCondition_TakesTheBranchShape(string backend)
+    {
+        var then = new OnnxBuilder().Node("Neg", ["x"], ["t"]).Output("t");
+        var els = new OnnxBuilder().InitI64("s13", [1, 3]).Node("Reshape", ["x", "s13"], ["e"]).Output("e");
+        foreach (bool c in new[] { true, false })
+        {
+            byte[] b = new OnnxBuilder().Opset(13).Input("x", 3).InitBool("c", [c])
+                .Node("If", ["c"], ["y"], ("then_branch", then), ("else_branch", els))
+                .Output("y").Build();
+            float[] x = [1f, -2f, 3f];
+            var outs = Run(backend, OnnxModel.Load(b), [3], [x]);
+            if (c) Near(backend, "then", [-1f, 2f, -3f], outs[0].Data, [3], outs[0].Shape);
+            else Near(backend, "else", x, outs[0].Data, [1, 3], outs[0].Shape);
+        }
+    }
+
+    [Fact]
+    public void If_RuntimeCondition_DifferentBranchShapes_IsRefused()
+    {
+        var then = new OnnxBuilder().Node("Neg", ["x"], ["t"]).Output("t");
+        var els = new OnnxBuilder().InitI64("s13", [1, 3]).Node("Reshape", ["x", "s13"], ["e"]).Output("e");
+        byte[] b = new OnnxBuilder().Opset(13).Input("x", 3)
+            .InitI64("st", [0]).InitI64("en", [1]).Init("zero", [0f]).InitI64("sc", [], 0)
+            .Node("Slice", ["x", "st", "en"], ["x0"])
+            .Node("Reshape", ["x0", "sc"], ["x0s"])
+            .Node("Less", ["x0s", "zero"], ["c"])
+            .Node("If", ["c"], ["y"], ("then_branch", then), ("else_branch", els))
+            .Output("y").Build();
+        var ex = Assert.Throws<NotSupportedException>(() => GraphCompiler.Compile(OnnxModel.Load(b), [3]));
+        Assert.Contains("one shape", ex.Message);
+    }
+
     private static void Near(string backend, string what, float[] want, float[] got, int[] wantShape, int[] gotShape)
     {
         Assert.Equal(wantShape, gotShape);

@@ -151,7 +151,7 @@ internal sealed class LayoutPlanner
         if (_relayout.TryGetValue(key, out int done)) return done;
         CValue src = _values[v];
         int id = _values.Count;
-        _values.Add(new CValue { Name = src.Name + "@view", Shape = src.Shape, DType = 1, Buf = src.Buf, AliasOf = v, Layout = target });
+        _values.Add(new CValue { Name = src.Name + "@view", Shape = src.Shape, DType = src.DType, Exact = src.Exact, Buf = src.Buf, AliasOf = v, Layout = target });
         _relayout[key] = id;
         return id;
     }

@@ -308,8 +308,18 @@ no pinned input shapes. What the engine does so they run (sdcb/SimdOnnx#10):
   models in scope. `CValue.DType` keeps the ONNX type along the way. fp16 storage is exact only up to 2048, so
   a plan with a runtime integer activation (`ExecPlan.RuntimeIntegers`, bool excluded) gets **fp32 storage on
   Vulkan and Metal**. Revisit when a model needs exact integers above 2^24.
+  Integer `Div` is `trunc(a / b)` in fp32: exact on the CPU for |a| < 2^24 (a correctly rounded quotient never
+  rounds across an integer there). GPU fp32 division is not correctly rounded (Vulkan allows 2.5 ulp), so there
+  it is exact only for |a| below about 2^21; the models in scope divide small counts and positions. A corrected
+  shader (q·b > a → q − 1) is the fix if a model ever divides larger integers.
+- **int64 constants fold as doubles** (`ConstTensor`), so values above 2^53 lose precision. Converting back to
+  int64 saturates (`ConstTensor.ToLong`): INT64_MAX, the usual "to the end" Slice bound, becomes 2^63 on the way,
+  and a plain cast of that is platform-dependent (.NET Framework x64 gives `long.MinValue`, an empty slice).
+  Folded index ops (Gather, GatherElements, GatherND, ScatterND) clamp out-of-range indices like the runtime
+  kernels, so a folded result never differs from the run-time one.
 - **Precision-sensitive values** other than integers (GridSample grids: fp16 quantizes a coordinate to
-  ~0.12 px) set `CValue.Exact` where they are emitted; `ExecPlan.ExactStorage` (any exact or integer
+  ~0.12 px) set `CValue.Exact` where they are emitted, constants included (a constant grid is packed in the
+  plan's storage type, so it needs fp32 storage just the same); `ExecPlan.ExactStorage` (any exact or integer
   activation) makes Vulkan and Metal compile the whole graph with fp32 storage — one flag per graph, not per
   buffer, because every shader reads one storage type. `CompileOptions.ExactStorage` forces it for models whose
   activations do not survive fp16 at all (PP-OCRv4 seal detection: a neck in the thousands before a thresholded
@@ -369,7 +379,18 @@ decoder in one `Loop` whose body is 190 nodes, and the body ends with a tiny `If
   `LoopP.Batch` iterations is recorded into one command buffer, committed, and the gate state read back, so an early
   stop costs at most one batch of no-op dispatches. A `loopgate` kernel counts executed iterations and turns the
   loop off when the body's condition goes false; `loopcopy` commits the carried values and the iteration's scan row
-  only while the loop is alive, so iterations past the end write nothing.
+  only while the loop is alive. Iterations past the end still run the body (its outputs move on) but commit
+  nothing, so a loop's final device carried values are read from the committed body inputs, never the body
+  outputs; a zero-trip loop returns its initial values.
+- **Trip bounds.** The compiler simulates the host side of the condition (counters, the host bound) for at most
+  2^20 trips (`LoopP.MaxScheduledTrips`); a constant M without a host condition bounds the loop unsimulated
+  (torch exports while loops with M = INT64_MAX). The CPU runs any bound. A GPU stages every trip's host inputs
+  before the first submit, so it needs a bound of at most 2^20 and refuses others, and scan outputs need a bound
+  small enough to preallocate. Nested loops are refused.
+- **An inlined `If` keeps the branch's own shape.** Under a constant condition the select is replaced by the
+  chosen branch (any `Where` whose constant condition is uniform and whose chosen operand already has the output
+  shape is a view too). Under a run-time condition both branches must have one shape: the select would broadcast
+  them into a shape neither branch has, so such a graph is refused at compile time.
 - **Host values: counters stay on the host.** paddle2onnx keeps the step counter, the write positions and the trip
   bound as int64 tensors. The compiler folds them over a stand-in (`CValue.Host` + `HostProgram`: the first
   iteration's value in a body, the bound after a loop) so every shape stays static, and the host re-evaluates them

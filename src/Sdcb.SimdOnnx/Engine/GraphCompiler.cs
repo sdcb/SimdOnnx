@@ -34,6 +34,15 @@ internal static partial class GraphCompiler
     internal static int[] ResolveReshapeShape(int[] inShape, long[] spec, bool allowZero, int inElems) =>
         Compiler.ResolveReshape(inShape, spec, allowZero, inElems);
 
+    /// <summary>Row-major element strides of <paramref name="shape"/>.</summary>
+    internal static int[] Strides(int[] shape)
+    {
+        int[] s = new int[shape.Length];
+        int acc = 1;
+        for (int i = shape.Length - 1; i >= 0; i--) { s[i] = acc; acc *= shape[i]; }
+        return s;
+    }
+
     internal static void SliceRange(int[] inShape, long[] starts, long[] ends, long[] axes, long[] steps,
         out int[] outShape, out int[] st, out int[] en, out int[] step) =>
         Compiler.SliceBounds(inShape, starts, ends, axes, steps, out outShape, out st, out en, out step);
@@ -215,7 +224,6 @@ internal static partial class GraphCompiler
             return plan;
         }
 
-
         /// <summary>
         /// One of several graph outputs as a runtime value with a buffer of its own: a constant (folded shape
         /// math, e.g. a detection count) becomes a value the plan writes on every run, and an output that shares
@@ -322,7 +330,9 @@ internal static partial class GraphCompiler
                 RuntimeIntegers = nodes.Any(nd => nd.Out.Any(o => values[o].Buf >= 0 && IsIntegerType(values[o].DType))
                     || nd.P is LoopP { Body.RuntimeIntegers: true }),
                 ExactStorage = opt.ExactStorage
-                    || nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Buf >= 0 && (values[o].Exact || IsIntegerType(values[o].DType)))
+                    // Exact counts for constants too (a constant GridSample grid): the GPU packs constants in the
+                    // plan's storage type
+                    || nodes.Any(nd => nd.Out.Concat(nd.In).Any(o => values[o].Exact || (values[o].Buf >= 0 && IsIntegerType(values[o].DType)))
                         || nd.P is LoopP { Body.ExactStorage: true }),
                 Nhwc = opt.Nhwc,
                 PhysicalIo = opt.Nhwc && opt.PhysicalIo,
@@ -1640,7 +1650,7 @@ internal static partial class GraphCompiler
                 biggest = Math.Max(biggest, v.ElementCount);
                 if (n.OpType is "Expand" or "Tile" && i > 0) continue;
                 if (n.OpType == "Where" || i == 0 || ElementwiseOps.Contains(n.OpType))
-                    shape = shape is null ? v.Shape : BroadcastShapeOrNull(shape, v.Shape);
+                    shape = shape is null ? v.Shape : ConstFold.TryBroadcast(shape, v.Shape);
                 if (shape is null) return false;
             }
             long elems;
@@ -1650,7 +1660,7 @@ internal static partial class GraphCompiler
                 {
                     long[]? t = V(Input(1, n)).Ints;
                     if (t is null || shape is null) return false;
-                    int[]? b = BroadcastShapeOrNull(shape, Array.ConvertAll(t, d => (int)Math.Clamp(d, 0, int.MaxValue)));
+                    int[]? b = ConstFold.TryBroadcast(shape, Array.ConvertAll(t, d => (int)Math.Clamp(d, 0, int.MaxValue)));
                     if (b is null) return false;
                     elems = b.Aggregate(1L, (a, d) => a * d);
                     break;
@@ -1682,32 +1692,26 @@ internal static partial class GraphCompiler
             "Where", "Expand", "Tile",
         };
 
-        private static int[]? BroadcastShapeOrNull(int[] a, int[] b)
-        {
-            int r = Math.Max(a.Length, b.Length);
-            int[] o = new int[r];
-            for (int i = 0; i < r; i++)
-            {
-                int da = i < r - a.Length ? 1 : a[i - (r - a.Length)];
-                int db = i < r - b.Length ? 1 : b[i - (r - b.Length)];
-                if (da != db && da != 1 && db != 1) return null;
-                o[i] = da == 1 ? db : da;
-            }
-            return o;
-        }
+        /// <summary>Integer constant operand <paramref name="i"/> of <paramref name="n"/> (shapes, axes); a run-time
+        /// value there is not supported.</summary>
+        private long[] ConstInts(OnnxNodeData n, int i, string what) =>
+            V(Input(i, n)) is var v && v.Ints is { } ints ? ints
+            : v.Floats is { } f ? Array.ConvertAll(f, e => ConstTensor.ToLong(e))
+            : throw new NotSupportedException($"{n.OpType} '{n.Name}': the {what} input must be a constant (it is computed at run time).");
 
         /// <summary>Evaluates a node over constant inputs (<see cref="ConstFold"/>) and binds its outputs as constants.</summary>
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private void Fold(OnnxNodeData n)
         {
             string op = n.OpType;
+            if (op == "Where" && TrySelectConst(n)) return;
             CValue x0 = V(Input(0, n));
             // views of a constant keep its array: packed-weight caches and GPU const pools match by reference
             if (op is "Identity" or "Dropout" or "Reshape" or "Squeeze" or "Unsqueeze" or "Flatten")
             {
                 int[] shape = op switch
                 {
-                    "Reshape" => ResolveReshape(x0.Shape, V(Input(1, n)).Ints!, n.IntAttr("allowzero") == 1, checked((int)x0.ElementCount)),
+                    "Reshape" => ResolveReshape(x0.Shape, ConstInts(n, 1, "shape"), n.IntAttr("allowzero") == 1, checked((int)x0.ElementCount)),
                     "Squeeze" => SqueezeShape(x0.Shape, IntsArg(n, 1, "axes")),
                     "Unsqueeze" => UnsqueezeShape(x0.Shape, IntsArg(n, 1, "axes")!),
                     "Flatten" => FlattenShape(x0.Shape, n.IntAttr("axis", 1)),
@@ -1737,7 +1741,7 @@ internal static partial class GraphCompiler
                         Floats = _m.Intern(n.Outputs[k] + "__fold", Array.ConvertAll(t.Data, e => (float)e)),
                     });
                 else
-                    AddValue(new CValue { Name = n.Outputs[k], Shape = t.Shape, DType = t.DType, Ints = Array.ConvertAll(t.Data, e => (long)e) });
+                    AddValue(new CValue { Name = n.Outputs[k], Shape = t.Shape, DType = t.DType, Ints = Array.ConvertAll(t.Data, ConstTensor.ToLong) });
             }
             if (AnyHost(n)) MarkHostFold(n);
         }
@@ -1941,7 +1945,13 @@ internal static partial class GraphCompiler
             if (pads.Length != 2 * x.Shape.Length)
                 throw new InvalidDataException($"Pad '{n.Name}': {pads.Length} pads for rank {x.Shape.Length}.");
             float val = n.Inputs.Count > 2 && n.Inputs[2].Length > 0
-                ? V(Input(2, n)) is { Floats: [var f] } ? f : throw new NotSupportedException($"Pad '{n.Name}': non-constant value.")
+                ? V(Input(2, n)) switch
+                {
+                    { Host: false, Floats: [var f] } => f,
+                    { Host: false, Ints: [var iv] } => iv,
+                    { IsConst: true } cv => throw new NotSupportedException($"Pad '{n.Name}': constant_value of {cv.ElementCount} elements (a scalar expected)."),
+                    _ => throw new NotSupportedException($"Pad '{n.Name}': constant_value is computed at run time."),
+                }
                 : n.FloatAttr("value", 0f);
             PadMode mode = n.StringAttr("mode", "constant") switch
             {
@@ -2036,7 +2046,7 @@ internal static partial class GraphCompiler
             {
                 // any other broadcast: relu(x) + slope · (x − relu(x)) on the elementwise kernels
                 int xi = Input(0, n), si = Input(1, n);
-                int[] shape = BroadcastShape(x.Shape, s.Shape);
+                int[] shape = ConstFold.Broadcast(x.Shape, s.Shape);
                 string o = n.Outputs[0];
                 int r = Emit(ExecOp.Relu, [xi], ActivationValue(o + "__relu", x.Shape), null, n);
                 int m = Emit(ExecOp.Elementwise, [xi, r], ActivationValue(o + "__neg", x.Shape), new EwP { Op = EwOp.Sub }, n);
@@ -2158,7 +2168,7 @@ internal static partial class GraphCompiler
             if (n.OpType == "ReduceMean")
             {
                 long[] axes = n.IntsAttr("axes");
-                if (axes.Length == 0 && n.Inputs.Count > 1 && n.Inputs[1].Length > 0) axes = V(Input(1, n)).Ints!;
+                if (axes.Length == 0 && n.Inputs.Count > 1 && n.Inputs[1].Length > 0) axes = ConstInts(n, 1, "axes");
                 int rank = x.Shape.Length;
                 long[] norm = axes.Select(a => a < 0 ? a + rank : a).OrderBy(a => a).ToArray();
                 if (rank != 4 || !norm.SequenceEqual([2L, 3L]) || n.IntAttr("keepdims", 1) != 1)
@@ -2172,7 +2182,7 @@ internal static partial class GraphCompiler
         {
             CValue x = V(Input(0, n));
             long[] axes = n.IntsAttr("axes");
-            if (axes.Length == 0 && n.Inputs.Count > 1 && n.Inputs[1].Length > 0) axes = V(Input(1, n)).Ints!;
+            if (axes.Length == 0 && n.Inputs.Count > 1 && n.Inputs[1].Length > 0) axes = ConstInts(n, 1, "axes");
             if (axes.Length == 0) { EmitReduce(n, ReduceKind.Mean); return; }
             int rank = x.Shape.Length;
             long[] norm = axes.Select(a => a < 0 ? a + rank : a).OrderBy(a => a).ToArray();
@@ -2242,7 +2252,7 @@ internal static partial class GraphCompiler
                 return;
             }
             int[] ab = a.Shape.AsSpan()[..^2].ToArray(), bb = b.Shape.AsSpan()[..^2].ToArray();
-            int[] batch = BroadcastShape(ab, bb);
+            int[] batch = ConstFold.Broadcast(ab, bb);
             int[] shape = [.. batch, a.Shape[^2], b.Shape[^1]];
             Emit(ExecOp.MatMul, [Input(0, n), Input(1, n)], ActivationValue(n.Outputs[0], shape), null, n);
         }
@@ -2582,7 +2592,7 @@ internal static partial class GraphCompiler
         private void EmitReshape(OnnxNodeData n)
         {
             CValue x = V(Input(0, n));
-            long[] spec = V(Input(1, n)).Ints!;
+            long[] spec = ConstInts(n, 1, "shape");
             bool allowZero = n.IntAttr("allowzero") == 1;
             int[] shape = ResolveReshape(x.Shape, spec, allowZero, checked((int)x.ElementCount));
             // zero-copy alias (consts keep their payload so consumers see a materialized tensor)
@@ -2684,8 +2694,8 @@ internal static partial class GraphCompiler
             int sa = BroadcastSource(a), sb = BroadcastSource(b);
             if (sa < 0 && sb < 0) return EmitBinaryCore(eop, a, b, name, dtype, n);
             int a2 = sa >= 0 ? sa : a, b2 = sb >= 0 ? sb : b;
-            int[] full = BroadcastShape(V(a).Shape, V(b).Shape);
-            int[] small = BroadcastShape(V(a2).Shape, V(b2).Shape);
+            int[] full = ConstFold.Broadcast(V(a).Shape, V(b).Shape);
+            int[] small = ConstFold.Broadcast(V(a2).Shape, V(b2).Shape);
             if (small.AsSpan().SequenceEqual(full)) return EmitBinaryCore(eop, a2, b2, name, dtype, n);
             return ExpandTo(EmitBinaryCore(eop, a2, b2, name + "__ub", dtype, n), full, name, n);
         }
@@ -2694,7 +2704,7 @@ internal static partial class GraphCompiler
         private int EmitBinaryCore(EwOp eop, int a, int b, string name, int dtype, OnnxNodeData n)
         {
             CValue va = V(a), vb = V(b);
-            int[] shape = BroadcastShape(va.Shape, vb.Shape);
+            int[] shape = ConstFold.Broadcast(va.Shape, vb.Shape);
             if (shape.Length > 4 && CollapseBroadcast(shape, [va.Shape, vb.Shape]) is { } cs)
             {
                 // kernels (GPU ones in particular) take rank <= 4: run on views with merged dims
@@ -2790,14 +2800,15 @@ internal static partial class GraphCompiler
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private void EmitWhere(OnnxNodeData n)
         {
+            if (TrySelectConst(n)) return;
             int c = FloatOperand(Input(0, n)), a = FloatOperand(Input(1, n)), b = FloatOperand(Input(2, n));
-            int[] shape = BroadcastShape(BroadcastShape(V(c).Shape, V(a).Shape), V(b).Shape);
+            int[] shape = ConstFold.Broadcast(ConstFold.Broadcast(V(c).Shape, V(a).Shape), V(b).Shape);
             int dtype = V(a).DType;
             int sc = BroadcastSource(c), sa = BroadcastSource(a), sb = BroadcastSource(b);
             if (sc >= 0 || sa >= 0 || sb >= 0)
             {
                 c = sc >= 0 ? sc : c; a = sa >= 0 ? sa : a; b = sb >= 0 ? sb : b;
-                int[] small = BroadcastShape(BroadcastShape(V(c).Shape, V(a).Shape), V(b).Shape);
+                int[] small = ConstFold.Broadcast(ConstFold.Broadcast(V(c).Shape, V(a).Shape), V(b).Shape);
                 if (!small.AsSpan().SequenceEqual(shape))
                 {
                     int r = EmitWhereCore(c, a, b, n.Outputs[0] + "__ub", small, dtype, n);
@@ -2806,6 +2817,45 @@ internal static partial class GraphCompiler
                 }
             }
             EmitWhereCore(c, a, b, n.Outputs[0], shape, dtype, n);
+        }
+
+        /// <summary>
+        /// Where under a constant, uniformly true or false condition is its chosen operand (a view, nothing computed)
+        /// when that operand already has the output shape, and always for an inlined <c>If</c> (the branch's own
+        /// shape). An inlined <c>If</c> under a run-time condition needs branches of one shape: the select would
+        /// broadcast them into a shape neither branch has.
+        /// </summary>
+        private bool TrySelectConst(OnnxNodeData n)
+        {
+            bool ifSelect = OnnxControlFlow.IsIfSelect(n);
+            CValue c = V(Input(0, n));
+            int pick = 0;
+            if (!c.Host && c.IsConst && c.ElementCount > 0)
+            {
+                bool first = c.Ints is { } ci0 ? ci0[0] != 0 : c.Floats![0] != 0;
+                bool uniform = c.Ints is { } ci ? ci.All(v => v != 0 == first) : c.Floats!.All(v => v != 0 == first);
+                if (uniform) pick = first ? 1 : 2;
+            }
+            if (pick != 0)
+            {
+                int xi = Input(pick, n);
+                CValue x = V(xi);
+                int[]? full = ConstFold.TryBroadcast(c.Shape, V(Input(1, n)).Shape) is { } cs ? ConstFold.TryBroadcast(cs, V(Input(2, n)).Shape) : null;
+                if (!x.Host && (ifSelect || (full is not null && full.AsSpan().SequenceEqual(x.Shape))))
+                {
+                    AddValue(new CValue
+                    {
+                        Name = n.Outputs[0], Shape = x.Shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, Ints = x.Ints,
+                        Exact = x.Exact, AliasOf = x.Buf >= 0 ? xi : -1,
+                    });
+                    return true;
+                }
+            }
+            if (ifSelect && !V(Input(1, n)).Shape.AsSpan().SequenceEqual(V(Input(2, n)).Shape))
+                throw new NotSupportedException(
+                    $"If '{n.Name}': under a run-time condition the branches must have one shape, got " +
+                    $"[{string.Join(",", V(Input(1, n)).Shape)}] and [{string.Join(",", V(Input(2, n)).Shape)}].");
+            return false;
         }
 
         private int EmitWhereCore(int c, int a, int b, string name, int[] shape, int dtype, OnnxNodeData n)
@@ -2827,7 +2877,7 @@ internal static partial class GraphCompiler
             CValue x = V(xi);
             int[] target = V(Input(1, n)).Ints?.Select(d => checked((int)d)).ToArray()
                 ?? throw new NotSupportedException($"Expand '{n.Name}': non-constant shape.");
-            int[] shape = BroadcastShape(x.Shape, target);
+            int[] shape = ConstFold.Broadcast(x.Shape, target);
             if (shape.SequenceEqual(x.Shape))
             {
                 AddValue(new CValue { Name = n.Outputs[0], Shape = shape, DType = x.DType, Buf = x.Buf, Floats = x.Floats, AliasOf = x.Buf >= 0 ? xi : -1 });
@@ -2878,7 +2928,7 @@ internal static partial class GraphCompiler
             CValue x = V(v);
             if (x.Shape.SequenceEqual(shape)) return v;
             if (x.Buf < 0) return AddValue(new CValue { Name = name, Shape = shape, DType = x.DType, Floats = x.Floats, Ints = x.Ints });
-            return AddValue(new CValue { Name = name, Shape = shape, DType = 1, Buf = x.Buf, AliasOf = v });
+            return AddValue(new CValue { Name = name, Shape = shape, DType = x.DType, Exact = x.Exact, Buf = x.Buf, AliasOf = v });
         }
 
         /// <summary>
@@ -3008,6 +3058,10 @@ internal static partial class GraphCompiler
             foreach (char c in batch)
                 if (va.Shape[sa.IndexOf(c)] != vb.Shape[sb.IndexOf(c)])
                     throw new NotSupportedException($"Einsum '{n.Name}': broadcast batch index '{c}'.");
+            foreach (char c in kk)
+                if (va.Shape[sa.IndexOf(c)] != vb.Shape[sb.IndexOf(c)])
+                    throw new NotSupportedException(
+                        $"Einsum '{n.Name}': contracted index '{c}' is {va.Shape[sa.IndexOf(c)]} and {vb.Shape[sb.IndexOf(c)]} (broadcast is not lowered).");
             int P(string s) => s.Aggregate(1, (acc, c) => acc * size[c]);
             int B = P(batch), M = P(mm), N = P(nn), K = P(kk);
             string o = n.Outputs[0];
@@ -3088,21 +3142,6 @@ internal static partial class GraphCompiler
         }
 
         // ---------- helpers ----------
-        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-        private static int[] BroadcastShape(int[] a, int[] b)
-        {
-            int rank = Math.Max(a.Length, b.Length);
-            int[] r = new int[rank];
-            for (int i = 0; i < rank; i++)
-            {
-                int ad = i - (rank - a.Length) >= 0 ? a[i - (rank - a.Length)] : 1;
-                int bd = i - (rank - b.Length) >= 0 ? b[i - (rank - b.Length)] : 1;
-                if (ad != bd && ad != 1 && bd != 1)
-                    throw new InvalidDataException($"Broadcast mismatch {ad} vs {bd}.");
-                r[i] = Math.Max(ad, bd);
-            }
-            return r;
-        }
 
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         internal static int[] ResolveReshape(int[] inShape, long[] spec, bool allowZero, int inElems)
@@ -3133,7 +3172,9 @@ internal static partial class GraphCompiler
             {
                 int ax = (int)(axes[i] < 0 ? axes[i] + rank : axes[i]);
                 int dim = inShape[ax];
-                int step = (int)steps[i];
+                if (steps[i] == 0) throw new InvalidDataException("Slice: a step of 0.");
+                // a step beyond the axis takes one element: clamp it into int range without changing its sign
+                int step = (int)Math.Clamp(steps[i], -(long)int.MaxValue, int.MaxValue);
                 long s = starts[i] < 0 ? starts[i] + dim : starts[i];
                 long e = ends[i] < 0 ? ends[i] + dim : ends[i];
                 if (step > 0)
@@ -3153,68 +3194,6 @@ internal static partial class GraphCompiler
                 stepOut[i] = step;
                 outShape[ax] = len;
             }
-        }
-
-        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-        private static long[] IntConcat(long[][] inputs, int[][] shapes, int axis, int[] outShape)
-        {
-            // small tensors only — generic n-d concat
-            int outElems = outShape.Aggregate(1, (a, b) => a * b);
-            long[] dst = new long[outElems];
-            int[] strides = Strides(outShape);
-            int[] coord = new int[outShape.Length];
-            for (int i = 0; i < inputs.Length; i++)
-            {
-                int[] inStrides = Strides(shapes[i]);
-                int inElems = shapes[i].Aggregate(1, (a, b) => a * b);
-                for (int e = 0; e < inElems; e++)
-                {
-                    int rem = e, srcOff = 0;
-                    for (int d = 0; d < shapes[i].Length; d++)
-                    {
-                        coord[d] = rem / inStrides[d];
-                        srcOff += coord[d] * inStrides[d];
-                        rem %= inStrides[d];
-                    }
-                    int dstOff = 0;
-                    for (int d = 0; d < outShape.Length; d++)
-                        dstOff += (coord[d] + (d == axis ? shapes.Take(i).Sum(s => s[axis]) : 0)) * strides[d];
-                    dst[dstOff] = inputs[i][srcOff];
-                }
-            }
-            return dst;
-        }
-
-        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-        private static long[] IntSlice(long[] src, int[] inShape, int[] axes, int[] starts, int[] steps, int[] outShape)
-        {
-            int rank = inShape.Length;
-            int[] fullStart = new int[rank], fullStep = Enumerable.Repeat(1, rank).ToArray();
-            for (int i = 0; i < axes.Length; i++) { fullStart[axes[i]] = starts[i]; fullStep[axes[i]] = steps[i]; }
-            int outElems = outShape.Aggregate(1, (a, b) => a * b);
-            long[] dst = new long[outElems];
-            int[] inStrides = Strides(inShape), outStrides = Strides(outShape);
-            for (int e = 0; e < outElems; e++)
-            {
-                int rem = e, srcOff = 0;
-                for (int d = 0; d < rank; d++)
-                {
-                    int cc = rem / outStrides[d];
-                    rem %= outStrides[d];
-                    srcOff += (fullStart[d] + cc * fullStep[d]) * inStrides[d];
-                }
-                dst[e] = src[srcOff];
-            }
-            return dst;
-        }
-
-        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-        internal static int[] Strides(int[] shape)
-        {
-            int[] s = new int[shape.Length];
-            int acc = 1;
-            for (int i = shape.Length - 1; i >= 0; i--) { s[i] = acc; acc *= shape[i]; }
-            return s;
         }
     }
 }

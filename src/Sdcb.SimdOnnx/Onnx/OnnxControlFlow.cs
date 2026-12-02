@@ -12,6 +12,12 @@ namespace Sdcb.SimdOnnx.Onnx;
 /// </summary>
 internal static class OnnxControlFlow
 {
+    /// <summary>Marks the <c>Where</c> an inlined <c>If</c> output became: the compiler takes the chosen branch as is
+    /// under a constant condition and refuses branches of different shapes (a select would broadcast them).</summary>
+    public const string IfSelectAttr = "__simdonnx_if_select";
+
+    public static bool IsIfSelect(OnnxNodeData n) => n.OpType == "Where" && n.Attributes.Exists(a => a.Name == IfSelectAttr);
+
     /// <summary>Inlines every <c>If</c> of <paramref name="g"/> and of the subgraphs below it.</summary>
     public static void InlineIf(OnnxGraphData g)
     {
@@ -36,6 +42,7 @@ internal static class OnnxControlFlow
             {
                 if (n.Outputs[k].Length == 0) continue;
                 var w = new OnnxNodeData { OpType = "Where", Name = $"{tag}select{k}" };
+                w.Attributes.Add(new OnnxAttributeData { Name = IfSelectAttr, Type = 2, Int = 1 });
                 w.Inputs.Add(n.Inputs[0]); w.Inputs.Add(thOut[k]); w.Inputs.Add(elOut[k]);
                 w.Outputs.Add(n.Outputs[k]);
                 repl.Add(w);

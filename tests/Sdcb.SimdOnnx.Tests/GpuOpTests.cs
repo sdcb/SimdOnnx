@@ -390,6 +390,31 @@ public class GpuOpTests
         }
     }
 
+    [SkippableTheory]
+    [MemberData(nameof(Backends))]
+    public void LogicCastAndIntegerOps_MatchCpu(string backend)
+    {
+        const int Int64 = 7, Bool = 9;
+        int[] shape = [1, 4, 5, 8];
+        OnnxBuilder B() => new OnnxBuilder().Opset(13).Input("x", shape)
+            .Init("z", [0f]).Init("h", [0.5f]).Init("k", [10f]).Init("p", [0.7f]).InitI64("three", [3])
+            .Node("Greater", ["x", "z"], ["a"]).Node("Less", ["x", "h"], ["b"]);
+        var cases = new (string Name, Func<OnnxBuilder, OnnxBuilder> Body)[]
+        {
+            ("Or", b => b.Node("Or", ["a", "b"], ["r"]).Node("Cast", ["r"], ["y"], ("to", 1))),
+            ("Xor", b => b.Node("Xor", ["a", "b"], ["r"]).Node("Cast", ["r"], ["y"], ("to", 1))),
+            ("Not", b => b.Node("Not", ["a"], ["r"]).Node("Cast", ["r"], ["y"], ("to", 1))),
+            ("CastInt", b => b.Node("Mul", ["x", "k"], ["xk"]).Node("Cast", ["xk"], ["r"], ("to", Int64)).Node("Cast", ["r"], ["y"], ("to", 1))),
+            ("CastBool", b => b.Node("Sub", ["x", "h"], ["xh"]).Node("Cast", ["xh"], ["r"], ("to", Bool)).Node("Cast", ["r"], ["y"], ("to", 1))),
+            ("IntDiv", b => b.Node("Mul", ["x", "k"], ["xk"]).Node("Cast", ["xk"], ["xi"], ("to", Int64))
+                .Node("Div", ["xi", "three"], ["r"]).Node("Cast", ["r"], ["y"], ("to", 1))),
+            ("Fmod", b => b.Node("Mod", ["x", "p"], ["y"], ("fmod", 1))),
+            ("ArgMin", b => b.Node("ArgMin", ["x"], ["r"], ("axis", 3), ("keepdims", 1)).Node("Cast", ["r"], ["y"], ("to", 1))),
+        };
+        foreach (var (name, body) in cases)
+            Check(backend, OnnxModel.Load(body(B()).Output("y").Build()), shape, name);
+    }
+
     /// <summary>CPU fused plan against the unfused one (fusions must not change the math beyond rounding).</summary>
     private static void CheckCpuFusion(OnnxModel m, int[] shape, string what)
     {

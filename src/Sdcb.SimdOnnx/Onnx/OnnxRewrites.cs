@@ -11,7 +11,9 @@ internal static class OnnxRewrites
     {
         ConstantsToInitializers(g, init);
         if (Engine.Env.Flag("NOREWRITE") == "1") return;
+        // names a Loop body reads from this graph count as outputs: no rewrite may remove or rename them
         HashSet<string> outputs = new(g.Outputs.Select(o => o.Name), StringComparer.Ordinal);
+        outputs.UnionWith(OnnxControlFlow.OuterReads(g));
         FoldConvBatchNorm(g.Nodes, init, outputs);
         MergeParallelConvBranches(g.Nodes, init, outputs);
         CollapseUnitAxisPad(g.Nodes, init, outputs);

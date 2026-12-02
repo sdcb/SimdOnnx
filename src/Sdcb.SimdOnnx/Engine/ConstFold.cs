@@ -11,7 +11,15 @@ internal sealed class ConstTensor(int[] shape, double[] data, int dtype)
     public int DType { get; } = dtype;
     public int Count => Data.Length;
     public bool IsFloat => ConstFold.IsFloatType(DType);
-    public long[] Longs => Data.Select(d => (long)d).ToArray();
+    public long[] Longs => Array.ConvertAll(Data, ToLong);
+
+    /// <summary>
+    /// double → int64, saturating at the int64 range (NaN → 0). Integer constants are folded as doubles, so INT64_MAX
+    /// (a common Slice end) arrives as 2^63; a plain cast of that is platform-dependent (.NET 9+ saturates, .NET
+    /// Framework x64 gives long.MinValue).
+    /// </summary>
+    public static long ToLong(double d) =>
+        double.IsNaN(d) ? 0 : d >= 9223372036854775807.0 ? long.MaxValue : d <= -9223372036854775808.0 ? long.MinValue : (long)d;
 }
 
 /// <summary>
@@ -38,6 +46,15 @@ internal static class ConstFold
     /// <summary>Largest broadcast result folded (elements); bigger expansions of smaller constants stay
     /// runtime ops (see GraphCompiler.FoldWouldExpand).</summary>
     public const long MaxElements = 1 << 20;
+
+    /// <summary>An index into an axis of <paramref name="len"/>: negative wraps once, out of range clamps, as the
+    /// runtime kernels do (docs/decisions.md, runtime index ops), so folded and run-time results agree.</summary>
+    private static int Idx(double v, int len)
+    {
+        long i = ConstTensor.ToLong(v);
+        if (i < 0) i += len;
+        return (int)(i < 0 ? 0 : i >= len ? Math.Max(0, len - 1) : i);
+    }
 
     public static bool IsFloatType(int dt) => dt is OnnxTensorData.TypeFloat or OnnxTensorData.TypeFloat16 or OnnxTensorData.TypeDouble;
 
@@ -162,10 +179,7 @@ internal static class ConstFold
                 for (int b = 0; b < outer; b++)
                     foreach (double iv in idx.Data)
                     {
-                        long i = (long)iv;
-                        if (i < 0) i += dim;
-                        if (i < 0 || i >= dim) throw new InvalidDataException($"Gather '{n.Name}': index {iv} out of range {dim}.");
-                        Array.Copy(t.Data, (b * dim + (int)i) * inner, data, o, inner);
+                        Array.Copy(t.Data, (b * dim + Idx(iv, dim)) * inner, data, o, inner);
                         o += inner;
                     }
                 return [new(shape, data, t.DType)];
@@ -178,10 +192,9 @@ internal static class ConstFold
                 var data = new double[idx.Count];
                 ForEachIndex(idx.Shape, (e, c) =>
                 {
-                    long i = (long)idx.Data[e];
-                    if (i < 0) i += t.Shape[axis];
+                    int i = Idx(idx.Data[e], t.Shape[axis]);
                     int off = 0;
-                    for (int d = 0; d < r; d++) off += (d == axis ? (int)i : c[d]) * st[d];
+                    for (int d = 0; d < r; d++) off += (d == axis ? i : c[d]) * st[d];
                     data[e] = t.Data[off];
                 });
                 return [new(idx.Shape, data, t.DType)];
@@ -190,22 +203,19 @@ internal static class ConstFold
             {
                 ConstTensor t = In(0), idx = In(1);
                 int bd = (int)n.IntAttr("batch_dims");
-                if (bd != 0) throw new NotSupportedException($"GatherND '{n.Name}': batch_dims.");
                 int k = idx.Shape[^1];
                 int[] st = Strides(t.Shape);
-                int inner = t.Shape.Skip(k).Aggregate(1, (p, d) => p * d);
+                int inner = t.Shape.Skip(bd + k).Aggregate(1, (p, d) => p * d);
                 int rows = idx.Count / Math.Max(k, 1);
-                int[] shape = [.. idx.Shape.Take(idx.Shape.Length - 1), .. t.Shape.Skip(k)];
+                int batches = idx.Shape.Take(bd).Aggregate(1, (p, d) => p * d);
+                int perBatch = batches == 0 ? 0 : rows / batches;
+                int batchStride = t.Shape.Skip(bd).Aggregate(1, (p, d) => p * d);
+                int[] shape = [.. idx.Shape.Take(idx.Shape.Length - 1), .. t.Shape.Skip(bd + k)];
                 var data = new double[rows * inner];
                 for (int row = 0; row < rows; row++)
                 {
-                    int off = 0;
-                    for (int j = 0; j < k; j++)
-                    {
-                        long i = (long)idx.Data[row * k + j];
-                        if (i < 0) i += t.Shape[j];
-                        off += (int)i * st[j];
-                    }
+                    int off = row / perBatch * batchStride;
+                    for (int j = 0; j < k; j++) off += Idx(idx.Data[row * k + j], t.Shape[bd + j]) * st[bd + j];
                     Array.Copy(t.Data, off, data, row * inner, inner);
                 }
                 return [new(shape, data, t.DType)];
@@ -222,12 +232,7 @@ internal static class ConstFold
                 for (int row = 0; row < rows; row++)
                 {
                     int off = 0;
-                    for (int j = 0; j < k; j++)
-                    {
-                        long i = (long)idx.Data[row * k + j];
-                        if (i < 0) i += t.Shape[j];
-                        off += (int)i * st[j];
-                    }
+                    for (int j = 0; j < k; j++) off += Idx(idx.Data[row * k + j], t.Shape[j]) * st[j];
                     Array.Copy(upd.Data, row * inner, data, off, inner);
                 }
                 return [new(t.Shape, data, t.DType)];
@@ -508,7 +513,12 @@ internal static class ConstFold
         return new(shape, data, t.DType);
     }
 
-    internal static int[] Broadcast(int[] a, int[] b)
+    /// <summary>Numpy broadcast of two shapes (right-aligned; a 1 takes the other side, also 0).</summary>
+    internal static int[] Broadcast(int[] a, int[] b) =>
+        TryBroadcast(a, b) ?? throw new InvalidDataException($"Broadcast mismatch: [{string.Join(",", a)}] vs [{string.Join(",", b)}].");
+
+    /// <summary><see cref="Broadcast"/>, or null when the shapes do not broadcast.</summary>
+    internal static int[]? TryBroadcast(int[] a, int[] b)
     {
         int r = Math.Max(a.Length, b.Length);
         int[] s = new int[r];
@@ -516,7 +526,7 @@ internal static class ConstFold
         {
             int da = i - (r - a.Length) >= 0 ? a[i - (r - a.Length)] : 1;
             int db = i - (r - b.Length) >= 0 ? b[i - (r - b.Length)] : 1;
-            if (da != db && da != 1 && db != 1) throw new InvalidDataException($"Broadcast mismatch {da} vs {db}.");
+            if (da != db && da != 1 && db != 1) return null;
             s[i] = da == 1 ? db : da;
         }
         return s;
@@ -524,12 +534,7 @@ internal static class ConstFold
 
     private static int Norm(long a, int rank) => (int)(a < 0 ? a + rank : a);
 
-    private static int[] Strides(int[] shape)
-    {
-        int[] s = new int[shape.Length];
-        for (int i = shape.Length - 1, acc = 1; i >= 0; i--) { s[i] = acc; acc *= shape[i]; }
-        return s;
-    }
+    private static int[] Strides(int[] shape) => GraphCompiler.Strides(shape);
 
     /// <summary>Calls <paramref name="f"/>(flat index, coordinates) for every element of <paramref name="shape"/>
     /// in row-major order (the coordinate array is reused).</summary>
