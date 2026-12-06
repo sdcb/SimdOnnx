@@ -13,6 +13,7 @@ $models = @(
     @('en_PP-OCRv5_mobile_rec', "$hf/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b/inference.onnx", 'B5F833DFC5D0EB71DA397B4EFA06EBEEE9B431B690A47D6AF40D77D8EABC557F'),
     @('PP-OCRv4_mobile_seal_det', 'https://raw.githubusercontent.com/sdcb/SimdPaddleOCR.Models/6fbe8869b4b8dfea3cf45cbfcc093334b2b95b00/models/PP-OCRv4_mobile_seal_det/inference.onnx', '1D559581C8E8EF19A7F6D3B82F267FF51DA31D863DD44EBB2BD02DD5F1A99D12'),
     @('PP-DocLayoutV3', "$hf/PaddlePaddle/PP-DocLayoutV3_onnx/resolve/46bbdf188bb0a772c08aed74882ce7e51a8f1ea6/inference.onnx", '45BF71750B00739A41FC209F132EB104A4D6B5BB29483C9078164D8B87CF28BA'),
+    @('PP-DocLayoutV4', "$hf/PaddlePaddle/PP-DocLayoutV4_onnx/resolve/70eac53301e3c064b848e7c9ec89b30a6f8d65ff/inference.onnx", '88729081D05408C7435A0C8766DC62F03D655767CCA220BAE00742E7A0CDF49A'),
     @('SLANet_plus', "$hf/PaddlePaddle/SLANet_plus_onnx/resolve/7dbe640e127602bf506815e822c09758de73c482/inference.onnx", '7790C0C13CE064782C9D22EBEB16B4DA8216F83D3BA576DA962C106EF58386DA')
 )
 foreach ($m in $models) {

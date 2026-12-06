@@ -222,6 +222,26 @@ public class EngineTests
         Assert.Equal(1L << 40, ConstTensor.ToLong(1L << 40));
     }
 
+    // PP-DocLayoutV4 builds identity matrices with EyeLike over constants
+    [Fact]
+    public void EyeLike_Folds()
+    {
+        var n = new OnnxNodeData { Name = "eye", OpType = "EyeLike" };
+        n.Inputs.Add("x");
+        n.Attributes.Add(new OnnxAttributeData { Name = "k", Int = 1 });
+        ConstTensor[] r = ConstFold.Eval(n, [new ConstTensor([3, 4], new double[12], OnnxTensorData.TypeFloat)], 16);
+        Assert.Equal([3, 4], r[0].Shape);
+        Assert.Equal(OnnxTensorData.TypeFloat, r[0].DType);
+        Assert.Equal([0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], r[0].Data);
+
+        n.Attributes.Clear();
+        n.Attributes.Add(new OnnxAttributeData { Name = "k", Int = -1 });
+        n.Attributes.Add(new OnnxAttributeData { Name = "dtype", Int = OnnxTensorData.TypeInt64 });
+        r = ConstFold.Eval(n, [new ConstTensor([3, 2], new double[6], OnnxTensorData.TypeFloat)], 16);
+        Assert.Equal(OnnxTensorData.TypeInt64, r[0].DType);
+        Assert.Equal([0, 0, 1, 0, 0, 1], r[0].Data);
+    }
+
     // a folded Concat of Slice ends holding INT64_MAX (folding goes through doubles): .NET Framework's double->long
     // cast turned 2^63 into long.MinValue, an empty slice
     [Fact]

@@ -40,7 +40,7 @@ internal static class ConstFold
         "Neg", "Abs", "Floor", "Ceil", "Round", "Sqrt", "Reciprocal", "Exp", "Log", "Sign", "Where",
         "ReduceProd", "ReduceSum", "ReduceMax", "ReduceMin", "ReduceMean", "Split", "Dropout", "Clip",
         "Relu", "Sigmoid", "Tanh", "NonZero", "ScatterND", "GatherElements", "GatherND", "Size", "CumSum",
-        "ArgMax", "ArgMin",
+        "ArgMax", "ArgMin", "EyeLike",
     };
 
     /// <summary>Largest broadcast result folded (elements); bigger expansions of smaller constants stay
@@ -298,6 +298,21 @@ internal static class ConstFold
                 var data = new double[count];
                 for (int i = 0; i < count; i++) data[i] = start + i * delta;
                 return [new([count], data, s.DType)];
+            }
+            case "EyeLike":
+            {
+                ConstTensor t = In(0);
+                if (t.Shape.Length != 2) throw new NotSupportedException($"EyeLike '{n.Name}' needs a 2-D input.");
+                int rows = t.Shape[0], cols = t.Shape[1];
+                long k = n.IntAttr("k");
+                int dt = (int)n.IntAttr("dtype", t.DType);
+                var data = new double[rows * cols];
+                for (int i = 0; i < rows; i++)
+                {
+                    long j = i + k;
+                    if (j >= 0 && j < cols) data[i * cols + j] = 1;
+                }
+                return [new([rows, cols], data, dt)];
             }
             case "Size":
                 return [new([], [In(0).Count], OnnxTensorData.TypeInt64)];

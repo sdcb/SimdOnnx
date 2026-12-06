@@ -271,6 +271,99 @@ public class RawModelTests
         Skip.IfNot(ran, "no GPU device");
     }
 
+    // ---------------- PP-DocLayoutV4 (quads, reading-order relations, page deformation: six outputs) ----------------
+
+    private sealed record DocLayoutV4Golden(int Count, float[][] Rows, int[] Qi, float[][] Rel, float[][] Roor, float[] Warp);
+
+    private static readonly Lazy<DocLayoutV4Golden> s_docLayoutV4 = new(() =>
+    {
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RawModels", "doclayout-v4.json")));
+        JsonElement r = doc.RootElement;
+        static float[] F(JsonElement e) => e.EnumerateArray().Select(x => x.GetSingle()).ToArray();
+        return new DocLayoutV4Golden(r.GetProperty("count").GetInt32(),
+            r.GetProperty("rows").EnumerateArray().Select(F).ToArray(),
+            r.GetProperty("qi").EnumerateArray().Select(x => x.GetInt32()).ToArray(),
+            r.GetProperty("rel").EnumerateArray().Select(F).ToArray(),
+            r.GetProperty("roor").EnumerateArray().Select(F).ToArray(),
+            F(r.GetProperty("warp")));
+    });
+
+    /// <summary>
+    /// Each golden detection against the same detection among the first rows (matched by class and quad,
+    /// since near-equal scores may swap places), its query index, the relation logits between the matched
+    /// queries and the deformation parameters; <paramref name="tol"/> on scores, logits and deformation,
+    /// <c>tol * 1000</c> px on the quad corners.
+    /// </summary>
+    private static void VerifyDocLayoutV4(float[][] got, float tol, string what)
+    {
+        DocLayoutV4Golden g = s_docLayoutV4.Value;
+        Assert.Equal(6, got.Length);
+        Assert.Equal(300 * 10, got[0].Length);
+        Assert.Equal(g.Count, (int)got[1][0]);
+        int[] qi = new int[g.Rows.Length];
+        for (int r = 0; r < g.Rows.Length; r++)
+        {
+            float[] want = g.Rows[r];
+            int q = Enumerable.Range(Math.Max(0, r - 3), 7).Where(k => k < 300 && got[0][k * 10] == want[0])
+                .OrderBy(k => Enumerable.Range(2, 8).Max(j => Math.Abs(got[0][k * 10 + j] - want[j]))).DefaultIfEmpty(-1).First();
+            Assert.True(q >= 0, $"{what}: no row of class {want[0]} near row {r}");
+            Assert.True(Math.Abs(got[0][q * 10 + 1] - want[1]) <= tol, $"{what}: row {r} score {got[0][q * 10 + 1]} vs onnxruntime {want[1]}");
+            for (int j = 2; j < 10; j++)
+                Assert.True(Math.Abs(got[0][q * 10 + j] - want[j]) <= tol * 1000, $"{what}: row {r} quad[{j - 2}] {got[0][q * 10 + j]} vs {want[j]}");
+            qi[r] = (int)got[2][q];
+            Assert.True(qi[r] == g.Qi[r], $"{what}: row {r} query {qi[r]} vs onnxruntime {g.Qi[r]}");
+        }
+        for (int a = 0; a < qi.Length; a++)
+            for (int b = 0; b < qi.Length; b++)
+            {
+                float rel = got[3][qi[a] * 300 + qi[b]], roor = got[4][qi[a] * 300 + qi[b]];
+                Assert.True(Math.Abs(rel - g.Rel[a][b]) <= tol * 10, $"{what}: rel[{qi[a]}, {qi[b]}] {rel} vs {g.Rel[a][b]}");
+                Assert.True(Math.Abs(roor - g.Roor[a][b]) <= tol * 10, $"{what}: roor[{qi[a]}, {qi[b]}] {roor} vs {g.Roor[a][b]}");
+            }
+        for (int k = 0; k < 5; k++)
+            Assert.True(Math.Abs(got[5][k] - g.Warp[k]) <= tol, $"{what}: warp[{k}] {got[5][k]} vs {g.Warp[k]}");
+    }
+
+    [SkippableFact]
+    public void DocLayoutV4_Cpu_MatchesOnnxRuntime()
+    {
+        OnnxModel m = Load("PP-DocLayoutV4");
+        var (inputs, opt) = DocLayoutInputs();
+        ExecPlan plan = GraphCompiler.Compile(m, [1, 2], opt);
+        using var s = new InferenceSession(plan);
+        Assert.Equal(6, s.OutputCount);
+        for (int i = 0; i < 3; i++) inputs[i].CopyTo(s.GetInput(i));
+        s.Run();
+        VerifyDocLayoutV4(Enumerable.Range(0, 6).Select(k => s.GetOutput(k).ToArray()).ToArray(), 1e-3f, "cpu");
+    }
+
+    [SkippableFact]
+    public void DocLayoutV4_Gpu_MatchesOnnxRuntime()
+    {
+        OnnxModel m = Load("PP-DocLayoutV4");
+        var (inputs, opt) = DocLayoutInputs();
+        bool ran = false;
+        VkBackend? be = null;
+        try { be = VkBackend.Default; _ = be.DeviceName; } catch { be = null; }
+        if (be is not null)
+        {
+            using VkInferenceSession s = be.NewSession(m, [1, 2], opt);
+            for (int i = 0; i < 3; i++) inputs[i].CopyTo(s.GetInput(i));
+            s.Run();
+            VerifyDocLayoutV4(Enumerable.Range(0, 6).Select(k => s.GetOutput(k).ToArray()).ToArray(), 2e-3f, "vulkan");
+            ran = true;
+        }
+        if (OperatingSystem.IsMacOS())
+        {
+            using MtlInferenceSession s = MetalBackend.Default.NewSession(m, [1, 2], opt);
+            for (int i = 0; i < 3; i++) inputs[i].CopyTo(s.GetInput(i));
+            s.Run();
+            VerifyDocLayoutV4(Enumerable.Range(0, 6).Select(k => s.GetOutput(k).ToArray()).ToArray(), 2e-3f, "metal");
+            ran = true;
+        }
+        Skip.IfNot(ran, "no GPU device");
+    }
+
     // ---------------- SLANet_plus (autoregressive decoder in an ONNX Loop, data-dependent output length) ----------------
 
     private sealed record SlaNetCase(int H, int W, int Rows, int Cols, int Steps, int[] Tokens, float[] Boxes);
