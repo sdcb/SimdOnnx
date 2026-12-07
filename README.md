@@ -48,8 +48,8 @@ performance work are in [docs/perf.md](docs/perf.md); trade-offs are logged in
 ## Device verification
 
 Apple Silicon (Metal), arm64 Linux/Android (NEON) and mobile Vulkan were ported best effort
-and are checked by CI for correctness only. `bench/Sdcb.SimdOnnx.Bench/run.sh` runs the
-correctness + performance matrix on a device; see its header for the expected output.
+and are checked by CI for correctness only. [docs/device-tests.md](docs/device-tests.md) describes
+the correctness + performance procedure on a real device.
 
 ## License
 

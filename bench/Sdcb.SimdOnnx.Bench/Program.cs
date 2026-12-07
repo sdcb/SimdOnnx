@@ -1,11 +1,9 @@
 using System.Diagnostics;
-using System.Reflection;
 using G = Sdcb.SimdOnnx;
-using P = Sdcb.SimdPaddleOCR.OnnxSharp;
 
-// SimdCore spike: run a PP-OCR det model through the GcdrNet engine and SimdPaddleOCR,
-// on CPU and Vulkan; compare outputs (against the first engine listed), latency and memory.
-// usage: <model.onnx> <input_HxW.f32> <engines: gcdr,paddle,gcdr-vk,paddle-vk,gcdr-mtl,paddle-mtl> [threads] [iters]
+// Run an ONNX model through SimdOnnx on CPU, Vulkan or Metal; compare outputs (against the first
+// engine listed), latency and memory.
+// usage: <model.onnx> <input_HxW.f32> <engines: gcdr,gcdr-vk,gcdr-mtl,...> [threads] [iters]
 if (args[0] == "--micro")
 {
     // kernel micro-benchmarks run single-threaded; whole-model runs (multi) take a thread count instead
@@ -52,15 +50,11 @@ foreach (string e in engines)
         "gcdr" => RunGcdr(),
         "gcdr-compile" => CompileSweep(),
         "gcdr-ref" => RunGcdr(new G.Engine.CompileOptions(false)),
-        "paddle" => RunPaddle(),
         "gcdr-mem" => MemGcdr(),
-        "paddle-mem" => MemPaddle(),
         "gcdr-vk" => RunGcdrVk(),
         "gcdr-vkdiff" => VkDiff(),
         "gcdr-vkshapes" => VkShapes(),
-        "paddle-vk" => RunPaddleGpu("Vulkan", "GpuBackend", "GpuSession"),
         "gcdr-mtl" => RunGcdrMtl(),
-        "paddle-mtl" => RunPaddleGpu("Metal", "MetalBackend", "MetalSession"),
         _ => throw new ArgumentException(e),
     };
     if (reference is null) { reference = o; continue; }
@@ -131,23 +125,6 @@ float[] MemGcdr()
     }
     MemReport("gcdr-sweep", gc0, priv0);
     GC.KeepAlive(cm);
-    return [];
-}
-
-float[] MemPaddle()
-{
-    long gc0 = GC.GetTotalMemory(true), priv0 = Process.GetCurrentProcess().PrivateMemorySize64;
-    P.Model m = P.Model.Load(modelBytes);
-    MemReport("paddle-load", gc0, priv0);
-    using var s = new P.InferenceSession(m, shape, 1);
-    foreach (int[] sh in MemShapes())
-    {
-        float[] inp = new float[sh.Aggregate(1, (a, b) => a * b)];
-        using var s2 = new P.InferenceSession(m, sh, 1);
-        s2.Run(inp);
-    }
-    MemReport("paddle-sweep", gc0, priv0);
-    GC.KeepAlive(m);
     return [];
 }
 
@@ -303,59 +280,6 @@ float[] RunGcdrMtl()
     if (prof)
         foreach (var (name, ms) in s.DebugProfile().OrderByDescending(kv => kv.Value))
             Console.WriteLine($"    {name,-16} {ms,7:F3}ms");
-    return o;
-}
-
-float[] RunPaddle()
-{
-    var sw = Stopwatch.StartNew();
-    P.Model m = P.Model.Load(modelBytes);
-    using var s = new P.InferenceSession(m, shape, Math.Min(threads, 16));
-    double compileMs = sw.Elapsed.TotalMilliseconds;
-    float[] o = [];
-    double first = Time(() => o = s.Run(input));
-    var ist = typeof(P.InferenceSession);
-    const BindingFlags NP = BindingFlags.NonPublic | BindingFlags.Static;
-    if (prof) ist.GetMethod("EnableProfiling", NP)!.Invoke(null, [true]);
-    var times = Enumerable.Range(0, iters).Select(_ => Time(() => o = s.Run(input))).ToArray();
-    Report("paddle", compileMs, first, times, "");
-    if (prof)
-    {
-        var snap = ((long Ticks, long Calls)[])ist.GetMethod("ProfileSnapshot", NP)!.Invoke(null, null)!;
-        for (int i = 0; i < snap.Length; i++)
-            if (snap[i].Ticks > 0)
-                Console.WriteLine($"    {(P.OperatorId)i,-14} {snap[i].Ticks * 1000.0 / Stopwatch.Frequency / iters,7:F2}ms");
-        var conv = ((long Ticks, long Calls)[])ist.GetMethod("ConvClassProfileSnapshot", NP)!.Invoke(null, null)!;
-        string[] convNames = ["Conv1x1", "Conv3x3", "Depthwise3x3", "Stride2Conv3x3", "OtherConv"];
-        for (int i = 0; i < conv.Length && i < convNames.Length; i++)
-            if (conv[i].Ticks > 0)
-                Console.WriteLine($"    conv {convNames[i],-14} x{conv[i].Calls / iters,-3} {conv[i].Ticks * 1000.0 / Stopwatch.Frequency / iters,7:F2}ms");
-        ist.GetMethod("EnableProfiling", NP)!.Invoke(null, [false]);
-    }
-    return o;
-}
-
-float[] RunPaddleGpu(string backend, string factory, string sessionType)
-{
-    var sw = Stopwatch.StartNew();
-    P.Model m = P.Model.Load(modelBytes);
-    using var cpu = new P.InferenceSession(m, shape, 1);
-    Assembly asm = typeof(P.Model).Assembly;
-    object sess = asm.GetType($"Sdcb.SimdPaddleOCR.Backends.{backend}.{factory}")!
-        .GetMethod("CreateSession", BindingFlags.NonPublic | BindingFlags.Static)!
-        .Invoke(null, [cpu.CompiledModel, Enum.Parse<Sdcb.SimdPaddleOCR.OcrBackend>(backend)])!;
-    if (sess.GetType().Name != sessionType) throw new InvalidOperationException($"paddle {backend}: got {sess.GetType().Name}");
-    Type ios = asm.GetType("Sdcb.SimdPaddleOCR.OnnxSharp.IOcrSession")!;
-    var reshape = (ReshapeFn)Delegate.CreateDelegate(typeof(ReshapeFn), sess, ios.GetMethod("Reshape")!);
-    var run = (RunFn)Delegate.CreateDelegate(typeof(RunFn), sess, ios.GetMethod("RunInternal")!);
-    reshape(shape);
-    double compileMs = sw.Elapsed.TotalMilliseconds;
-    float[] o = [];
-    double first = Time(() => o = run(input).ToArray());
-    var times = Enumerable.Range(0, iters).Select(_ => Time(() => o = run(input).ToArray())).ToArray();
-    bool alive = (bool)ios.GetProperty("GpuAlive")!.GetValue(sess)!;
-    Report($"paddle-{(backend == "Metal" ? "mtl" : "vk")}", compileMs, first, times, $"gpuAlive={alive}");
-    ((IDisposable)sess).Dispose();
     return o;
 }
 

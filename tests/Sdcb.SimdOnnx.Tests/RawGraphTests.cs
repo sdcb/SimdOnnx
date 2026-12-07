@@ -110,6 +110,7 @@ public class RawGraphTests
         Assert.Equal(ExecOp.Elementwise, plan.Nodes[0].Op);
         CValue c = plan.Values[plan.Nodes[0].In[1]];
         Assert.Equal([2, 3], c.Shape);
+        Assert.NotNull(c.Floats);
         Assert.Equal([1f, 2f, 3f, 1f, 2f, 3f], c.Floats);
     }
 

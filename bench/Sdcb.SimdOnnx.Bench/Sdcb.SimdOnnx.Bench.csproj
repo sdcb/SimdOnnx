@@ -7,7 +7,5 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Sdcb.SimdOnnx\Sdcb.SimdOnnx.csproj" />
-    <!-- A/B reference engine while porting; removed once SimdPaddleOCR runs on SimdOnnx. -->
-    <ProjectReference Include="..\..\.baseline-bin\paddle-main\src\Sdcb.SimdPaddleOCR\Sdcb.SimdPaddleOCR.csproj" />
   </ItemGroup>
 </Project>
