@@ -1,30 +1,36 @@
 #version 450
+// -DF32S: the fp32-storage build (name.spv) for plans with exact storage; default fp16 (name_h.spv)
+#ifdef F32S
+#define SV4 vec4
+#else
 #extension GL_EXT_shader_16bit_storage : require
+#define SV4 f16vec4
+#endif
 #extension GL_EXT_control_flow_attributes : require
 // Direct NHWC 3x3 conv for GPUs without cooperative matrices whose wide waves
 // (Adreno: 64/128 lanes, 32 KB shared memory) starve on conv_tile's shared-memory
-// staging: no shared memory, every operand is an f16vec4 load that the L1/texture
+// staging: no shared memory, every operand is a 4-wide load that the L1/texture
 // cache serves. Each invocation computes TM consecutive output pixels of one row x
 // TN*4 output channels; the TM*SW+2 input pixels of a kernel row are loaded once
 // per 4 input channels and reused by the three kx taps. Invocations of one wave
 // share pixels and step through oc (n4 fastest), so input loads broadcast and
-// weight loads coalesce. Requires fp16 storage, ic % 4 == 0 and oc % (4*TN) == 0.
+// weight loads coalesce. Requires ic % 4 == 0 and oc % (4*TN) == 0.
 // Accumulation is fp32. Same push constants / weight layout ([K][OC], k = tap*IC + ic)
 // as conv_tile.comp. Compile-time: -DSW= (1 or 2), -DTM=, -DTN=.
 layout(local_size_x = 64) in;
 
-layout(set = 0, binding = 0) readonly buffer X  { f16vec4 x[]; };
-layout(set = 0, binding = 1) readonly buffer W  { f16vec4 w[]; };
+layout(set = 0, binding = 0) readonly buffer X  { SV4 x[]; };
+layout(set = 0, binding = 1) readonly buffer W  { SV4 w[]; };
 layout(set = 0, binding = 2) readonly buffer B  { float b[]; };
-layout(set = 0, binding = 3) readonly buffer R  { f16vec4 r[]; };
-layout(set = 0, binding = 4) writeonly buffer O { f16vec4 o[]; };
+layout(set = 0, binding = 3) readonly buffer R  { SV4 r[]; };
+layout(set = 0, binding = 4) writeonly buffer O { SV4 o[]; };
 
 layout(push_constant) uniform PC {
     uint ic, ih, iw;
     uint oc, oh, ow;
     uint kh, kw, sh, sw;
     uint pt, pl;
-    uint flags;     // bit0 hasBias, bit1 reflectPad, bit2 relu, bit3 hasAdd, bit4 gelu
+    uint flags;     // bit0 hasBias, bit1 reflectPad, bit2 relu, bit3 hasAdd, bit4 gelu, bit6 swish
     uint pad0;
 } p;
 
@@ -124,6 +130,7 @@ void main()
     bool relu = (p.flags & 4u) != 0u;
     bool hasAdd = (p.flags & 8u) != 0u;
     bool gelu = (p.flags & 16u) != 0u;
+    bool swish = (p.flags & 64u) != 0u;
     [[unroll]] for (int j = 0; j < TN; j++)
     {
         uint n4 = n40 + uint(j);
@@ -139,7 +146,8 @@ void main()
                 if (hasAdd) v += vec4(r[oi]);
                 if (relu) v = max(v, vec4(0.0));
                 if (gelu) v = gelu4(v);
-                o[oi] = f16vec4(v);
+                if (swish) v = v / (vec4(1.0) + exp(-v));
+                o[oi] = SV4(v);
             }
         }
     }

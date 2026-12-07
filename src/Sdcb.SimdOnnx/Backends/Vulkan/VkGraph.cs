@@ -282,12 +282,20 @@ internal sealed partial class VkGraphModel : IDisposable
         Env.Flag("VK_SMALLDOT") == "0" || plan.Options?.StagedCoopConv == true ? 0
             : dev.CoopMat16 && !dev.CoopLite ? 1L << 18 : 1L << 16;
 
+    /// <summary>The direct dot kernels of <see cref="VkDevice.ConvDot"/> devices (conv_dot / conv_kdot / pw_dot;
+    /// gemm_dot in fp16 plans), in fp32-storage plans too (their .spv builds): the shared-staged conv_tile / gemm
+    /// fallbacks are load-bound on those wide-wave GPUs (Adreno 750, PP-DocLayoutV4 at 800x800, which runs fp32
+    /// storage: 907 -> 336 ms of GPU time).
+    /// SIMDONNX_VK_F32DOT=0 keeps fp32 plans on the tiled kernels (A/B).</summary>
+    internal static bool DotKernels(VkDevice dev, bool f16) =>
+        dev.ConvDot && (f16 || Environment.GetEnvironmentVariable("SIMDONNX_VK_F32DOT") != "0");
+
     /// <summary>Small-K pointwise conv (cin &lt;= 128) through pw_dot on devices off the SG16
     /// direct family, within <see cref="SmallDotLimit"/>.</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static bool SmallDotConv(VkDevice dev, bool f16, ExecPlan plan, ExecNode n, ConvP cp)
     {
-        if (!f16 || cp.Group != 1 || cp.Pool is not null || cp.Dilations.Any(d => d != 1)) return false;
+        if ((!f16 && !DotKernels(dev, f16)) || cp.Group != 1 || cp.Pool is not null || cp.Dilations.Any(d => d != 1)) return false;
         if (cp.Kernel[0] != 1 || cp.Kernel[1] != 1 || cp.Strides.Any(s => s != 1) || cp.Pads.Any(q => q != 0)) return false;
         if (cp.Act is not (ActivationKind.None or ActivationKind.Relu or ActivationKind.Gelu or ActivationKind.HardSwish or ActivationKind.Swish)) return false;
         CValue x = plan.Values[n.In[0]];
@@ -306,7 +314,7 @@ internal sealed partial class VkGraphModel : IDisposable
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static bool WideDotConv(VkDevice dev, bool f16, ExecPlan plan, ExecNode n, ConvP cp)
     {
-        if (!dev.ConvDot || !f16 || plan.Options?.StagedCoopConv == true || Env.Flag("VK_SMALLDOT") == "0") return false;
+        if (!DotKernels(dev, f16) || plan.Options?.StagedCoopConv == true || Env.Flag("VK_SMALLDOT") == "0") return false;
         if (cp.Group != 1 || cp.Pool is not null || cp.Dilations.Any(d => d != 1)) return false;
         if (cp.PadMode != PadMode.Constant || cp.PadValue != 0f) return false;
         if (cp.Act is not (ActivationKind.None or ActivationKind.Relu or ActivationKind.Gelu or ActivationKind.HardSwish or ActivationKind.Swish)) return false;
@@ -315,7 +323,7 @@ internal sealed partial class VkGraphModel : IDisposable
         int ic = x.Shape[1], oc = plan.Values[n.In[1]].Shape[0], nb = plan.Values[n.Out[0]].Shape[0];
         if (ic % 4 != 0 || oc % 4 != 0) return false;
         bool k33 = cp.Kernel[0] == 3 && cp.Kernel[1] == 3 && cp.Strides[0] == cp.Strides[1] && cp.Strides[0] is 1 or 2;
-        return !(k33 && nb == 1 && cp.Act is not (ActivationKind.HardSwish or ActivationKind.Swish));   // conv_dot's own case
+        return !(k33 && nb == 1 && cp.Act is not ActivationKind.HardSwish);   // conv_dot's own case
     }
 
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
@@ -715,7 +723,7 @@ internal sealed partial class VkGraphModel : IDisposable
                     p.Kernel[0] == 3 && p.Kernel[1] == 3 && p.Strides[0] == 2 && p.Strides[1] == 2 ? "conv_k33s2" :
                     p.Kernel[0] == 1 && p.Kernel[1] == 1 && p.Strides[0] == 1 && p.Strides[1] == 1 ? "conv_k11s1" :
                     "conv_gen";
-                if (_dev.ConvDot && F16 && nb == 1 && (p.Act != ActivationKind.HardSwish) && convShader is "conv_k33s1" or "conv_k33s2" && ic % 4 == 0 && oc % 4 == 0)
+                if (DotKernels(_dev, F16) && nb == 1 && (p.Act != ActivationKind.HardSwish) && convShader is "conv_k33s1" or "conv_k33s2" && ic % 4 == 0 && oc % 4 == 0)
                 {
                     // Adreno 750 sweep (ms, 1600x1152 gc+dr): stride 1 at 4 px x 8 oc, stride 2 at 2 px x 8 oc
                     uint tm = p.Strides[1] == 1 ? 4u : 2u, tn = oc % 8 == 0 ? 2u : 1u;
@@ -725,8 +733,9 @@ internal sealed partial class VkGraphModel : IDisposable
                         [Bind(n.In[0]), Bind(n.In[1], CK.ConvW), B(p.BiasValue, CK.F32), B(p.AddValue), Bind(n.Out[0])],
                         PcOf(ic, ih, iw, oc, oh, ow, (uint)p.Kernel[0], (uint)p.Kernel[1],
                             (uint)p.Strides[0], (uint)p.Strides[1], (uint)p.Pads[0], (uint)p.Pads[1],
-                            flags, 0),
+                            flags | (p.Act == ActivationKind.Swish ? 64u : 0u), 0),
                         gx, (wgs + gx - 1) / gx, name: "conv"));
+                    swishDone = true;
                     break;
                 }
                 output.Add(ND(convShader,
@@ -811,6 +820,16 @@ internal sealed partial class VkGraphModel : IDisposable
                 uint gflags = (p.TransB ? 1u : 0u) | (p.BiasValue >= 0 ? 2u : 0u)
                     | (act == ActivationKind.Relu ? 4u : 0u)
                     | (act == ActivationKind.Gelu ? 8u : 0u);
+                if (!F16 && DotKernels(_dev, false) && !p.TransB && k % 4 == 0 && nn % 4 == 0
+                    && act is ActivationKind.None or ActivationKind.Relu or ActivationKind.Gelu)
+                {
+                    // fp32 storage: pw_dot (4 x 4 tiles), as fast here as gemm_dot, whose fp32 build of the 4 x 8
+                    // tile miscomputes on Adreno 750 (PP-DocLayoutV4's encoder Gemms; TN = 1 is correct)
+                    (uint dx, uint dy) = G2((m + 3) / 4 * (nn / 4));
+                    output.Add(ND("pw_dot", [Bind(n.In[0]), Bind(n.In[1]), B(p.BiasValue, CK.F32), B(-1), Bind(n.Out[0])],
+                        PcOf(m, nn, k, (p.BiasValue >= 0 ? 1u : 0u) | (EpiCode(act) << 4)), dx, dy, name: "gemm"));
+                    break;
+                }
                 if (_dev.ConvDot && F16 && !p.TransB && k % 4 == 0 && nn % 8 == 0)
                 {
                     // 4 rows x 8 columns per invocation

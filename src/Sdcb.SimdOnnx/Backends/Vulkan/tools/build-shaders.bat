@@ -56,13 +56,20 @@ set "G8=%DIR%\gemm_cm8.comp"
 rem Intel no-coopmat GPUs (Xe-LP iGPUs): register-tiled GEMM on 8-lane subgroups, fp16 storage only
 "%GLSLC%" %O% "%DIR%\gemm_nc.comp" -o "%DIR%\gemm_nc_h.spv" || exit /b 1
 "%GLSLC%" %O% -DSIMPLE "%DIR%\gemm_nc.comp" -o "%DIR%\gemm_nc_s_h.spv" || exit /b 1
-rem wide-wave no-coopmat GPUs (Adreno): register-tiled direct kernels, fp16 storage only
+rem wide-wave no-coopmat GPUs (Adreno): register-tiled direct kernels
 set "CD=%DIR%\conv_dot.comp"
 "%GLSLC%" %O% -DSW=1u -DTM=4 -DTN=2 "%CD%" -o "%DIR%\conv_dot_s1_4x2_h.spv" || exit /b 1
 "%GLSLC%" %O% -DSW=1u -DTM=4 -DTN=1 "%CD%" -o "%DIR%\conv_dot_s1_4x1_h.spv" || exit /b 1
 "%GLSLC%" %O% -DSW=2u -DTM=2 -DTN=2 "%CD%" -o "%DIR%\conv_dot_s2_2x2_h.spv" || exit /b 1
 "%GLSLC%" %O% -DSW=2u -DTM=2 -DTN=1 "%CD%" -o "%DIR%\conv_dot_s2_2x1_h.spv" || exit /b 1
 "%GLSLC%" %O% "%DIR%\gemm_dot.comp" -o "%DIR%\gemm_dot_h.spv" || exit /b 1
+rem the same direct kernels with fp32 storage (-DF32S), for exact-storage plans on those GPUs
+"%GLSLC%" %O% -DF32S -DSW=1u -DTM=4 -DTN=2 "%CD%" -o "%DIR%\conv_dot_s1_4x2.spv" || exit /b 1
+"%GLSLC%" %O% -DF32S -DSW=1u -DTM=4 -DTN=1 "%CD%" -o "%DIR%\conv_dot_s1_4x1.spv" || exit /b 1
+"%GLSLC%" %O% -DF32S -DSW=2u -DTM=2 -DTN=2 "%CD%" -o "%DIR%\conv_dot_s2_2x2.spv" || exit /b 1
+"%GLSLC%" %O% -DF32S -DSW=2u -DTM=2 -DTN=1 "%CD%" -o "%DIR%\conv_dot_s2_2x1.spv" || exit /b 1
+"%GLSLC%" %O% -DF32S "%DIR%\pw_dot.comp" -o "%DIR%\pw_dot.spv" || exit /b 1
+"%GLSLC%" %O% -DF32S "%DIR%\conv_kdot.comp" -o "%DIR%\conv_kdot.spv" || exit /b 1
 "%GLSLC%" %O% -DF16 -DPIXELS_INNER "%DIR%\convpool.comp" -o "%DIR%\convpool_pi_h.spv" || exit /b 1
 rem UpHead with the recomputed skip conv, two output pixels per invocation (dot-product devices)
 "%GLSLC%" %O% -DF16 -DNP=2u "%DIR%\uphead_sc.comp" -o "%DIR%\uphead_sc2_h.spv" || exit /b 1

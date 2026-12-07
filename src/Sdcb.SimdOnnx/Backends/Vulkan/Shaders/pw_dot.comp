@@ -1,19 +1,25 @@
 #version 450
+// -DF32S: the fp32-storage build (name.spv) for plans with exact storage; default fp16 (name_h.spv)
+#ifdef F32S
+#define SV4 vec4
+#else
 #extension GL_EXT_shader_16bit_storage : require
+#define SV4 f16vec4
+#endif
 #extension GL_EXT_control_flow_attributes : require
 // Pointwise GEMM as direct dot products, a 4 rows x 4 columns tile per invocation:
 //   O[m, n] = act(X[m, :] . W[:, n] + bias[n] + R[m, n])
-// X fp16 [M][K] (row stride K), W fp16 k-major [K][N], fp32 math. Small-K 1x1 convs and
+// X [M][K] (row stride K), W k-major [K][N], fp32 math. Small-K 1x1 convs and
 // Gemms (after SimdPaddleOCR's conv1x1_dot): no shared memory, no subgroup assumptions.
-// Requires K % 4 == 0 and N % 4 == 0; the m tail is guarded. fp16 storage only.
+// Requires K % 4 == 0 and N % 4 == 0; the m tail is guarded. fp16 or (-DF32S) fp32 storage.
 // flags: bit0 bias, bit1 residual, bits4-6 act (1 relu, 2 gelu, 3 hardswish, 4 swish)
 layout(local_size_x = 256) in;
 
-layout(set = 0, binding = 0) readonly buffer X { f16vec4 x[]; };
-layout(set = 0, binding = 1) readonly buffer W { f16vec4 w[]; };
+layout(set = 0, binding = 0) readonly buffer X { SV4 x[]; };
+layout(set = 0, binding = 1) readonly buffer W { SV4 w[]; };
 layout(set = 0, binding = 2) readonly buffer Bias { vec4 bias[]; };
-layout(set = 0, binding = 3) readonly buffer Res { f16vec4 res[]; };
-layout(set = 0, binding = 4) writeonly buffer O { f16vec4 o[]; };
+layout(set = 0, binding = 3) readonly buffer Res { SV4 res[]; };
+layout(set = 0, binding = 4) writeonly buffer O { SV4 o[]; };
 
 layout(push_constant) uniform PC { uint M; uint N; uint K; uint flags; } p;
 
@@ -70,8 +76,8 @@ void main()
         acc3 += vec4(res[r3 * nv + n4]);
     }
     uint act = (p.flags >> 4) & 7u;
-    o[m0 * nv + n4] = f16vec4(actf(acc0, act));
-    if (m0 + 1u < p.M) o[(m0 + 1u) * nv + n4] = f16vec4(actf(acc1, act));
-    if (m0 + 2u < p.M) o[(m0 + 2u) * nv + n4] = f16vec4(actf(acc2, act));
-    if (m0 + 3u < p.M) o[(m0 + 3u) * nv + n4] = f16vec4(actf(acc3, act));
+    o[m0 * nv + n4] = SV4(actf(acc0, act));
+    if (m0 + 1u < p.M) o[(m0 + 1u) * nv + n4] = SV4(actf(acc1, act));
+    if (m0 + 2u < p.M) o[(m0 + 2u) * nv + n4] = SV4(actf(acc2, act));
+    if (m0 + 3u < p.M) o[(m0 + 3u) * nv + n4] = SV4(actf(acc3, act));
 }

@@ -1,19 +1,25 @@
 #version 450
+// -DF32S: the fp32-storage build (name.spv) for plans with exact storage; default fp16 (name_h.spv)
+#ifdef F32S
+#define SV4 vec4
+#else
 #extension GL_EXT_shader_16bit_storage : require
+#define SV4 f16vec4
+#endif
 #extension GL_EXT_control_flow_attributes : require
 // Dense kxk conv as direct dot products, no im2col (after SimdPaddleOCR's convk_dot):
-// a 4 output pixels x 4 output channels tile per invocation, NHWC fp16 in/out, fp32 math.
+// a 4 output pixels x 4 output channels tile per invocation, NHWC fp16 (or -DF32S fp32) in/out, fp32 math.
 //   O[b, px, n] = act(sum_{tap, ci} X[b, px(tap), ci] * W[tap*cin + ci, n] + bias[n] + R[b, px, n])
 // W is k-major [K][N] (ConstKind.ConvW). Requires cin % 4 == 0 and N % 4 == 0; zero padding.
 // Dispatch: x * y cover ceil(M/4) * N/4 invocations (256 per group), z = batch.
 // flags: bit0 bias, bit1 residual, bits4-6 act (1 relu, 2 gelu, 3 hardswish, 4 swish)
 layout(local_size_x = 256) in;
 
-layout(set = 0, binding = 0) readonly buffer X { f16vec4 x[]; };
-layout(set = 0, binding = 1) readonly buffer W { f16vec4 w[]; };
+layout(set = 0, binding = 0) readonly buffer X { SV4 x[]; };
+layout(set = 0, binding = 1) readonly buffer W { SV4 w[]; };
 layout(set = 0, binding = 2) readonly buffer Bias { vec4 bias[]; };
-layout(set = 0, binding = 3) readonly buffer Res { f16vec4 res[]; };
-layout(set = 0, binding = 4) writeonly buffer O { f16vec4 o[]; };
+layout(set = 0, binding = 3) readonly buffer Res { SV4 res[]; };
+layout(set = 0, binding = 4) writeonly buffer O { SV4 o[]; };
 
 layout(push_constant) uniform PC {
     uint M; uint N; uint outW; uint inW; uint inH; uint cin4;
@@ -95,7 +101,7 @@ void main()
             uint oi = ob + m * nv + n4;
             vec4 v = accs[i];
             if (hasRes) v += vec4(res[oi]);
-            o[oi] = f16vec4(actf(v, act));
+            o[oi] = SV4(actf(v, act));
         }
     }
 }
