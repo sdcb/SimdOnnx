@@ -217,7 +217,6 @@ namespace System.Runtime.Intrinsics.X86
     internal abstract unsafe class Avx2 : Avx
     {
         public static new bool IsSupported => false;
-        public static Vector256<T> Add<T>(Vector256<T> a, Vector256<T> b) where T : struct => throw NotSupported.Ex();
         public static Vector256<T> BroadcastScalarToVector256<T>(T* p) where T : unmanaged => throw NotSupported.Ex();
         public static Vector256<int> ConvertToVector256Int32(byte* p) => throw NotSupported.Ex();
         public static Vector256<int> ConvertToVector256Int32(Vector128<byte> v) => throw NotSupported.Ex();
