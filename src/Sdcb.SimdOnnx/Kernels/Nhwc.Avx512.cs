@@ -154,19 +154,19 @@ internal static unsafe partial class Nhwc
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Dense512(ReadOnlySpan<float> src, int iw, int ic, Span<float> dst,
         int oh, int ow, int oc, int kh, int kw, int[] rm, int[] cm, float[] padVec,
-        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
+        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, int ldo = 0)
     {
         int taps = kh * kw, nb = kp.Blocks, np = (nb + 1) / 2;
         bool hasAdd = !add.IsEmpty;
         fixed (float* sp0 = src, dp0 = dst, ap0 = add, wp0 = kp.W, bp0 = kp.Bias, pv0 = padVec)
         fixed (int* rm0 = rm, cm0 = cm)
         {
-            var a = new DenseArgs(sp0, wp0, bp0, pv0, rm0, cm0, iw, ic, ow, oc, kh, kw, nb, act, true);
+            var a = new DenseArgs(sp0, wp0, bp0, pv0, rm0, cm0, iw, ic, ow, oc, kh, kw, nb, act, true, ldo);
             float* dp = dp0, ap = ap0;
             For(oh * np, (long)oh * ow * oc * taps * ic / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int y = t / np, blk = t % np * 2;
-                long o = (long)y * ow * oc;
+                long o = (long)y * ow * a.Ldo;
                 Dense512Row(a, y, blk, dp + o, hasAdd ? ap + o : null);
             });
         }
@@ -236,8 +236,8 @@ internal static unsafe partial class Nhwc
                 }
                 Tile512(ptrs, nblk, taps, ic, wb, wStep, bb, part);
             }
-            long o = (long)x0 * oc + blk * Ob;
-            Epilogue512(part, rows, nblk, orow + o, arow != null ? arow + o : null, oc, lanes0, lanes1, a.Act);
+            long o = (long)x0 * a.Ldo + blk * Ob;
+            Epilogue512(part, rows, nblk, orow + o, arow != null ? arow + o : null, a.Ldo, lanes0, lanes1, a.Act);
         }
     }
 
@@ -419,7 +419,7 @@ internal static unsafe partial class Nhwc
     /// as <see cref="Epilogue512"/>); tiles with a row or lane tail run the whole K on the first block.
     /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    internal static void GStrip512(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    internal static void GStrip512(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last, float* ak, long lda)
     {
         int m = g.M, k = g.K, n = g.N, nblk = Math.Min(2, g.Nb - blk);
         long wStep = (long)k * Ob;
@@ -434,9 +434,9 @@ internal static unsafe partial class Nhwc
             long m0 = (long)tile * Tile5;
             float* outp = g.Dst + m0 * n + blk * Ob;
             float* addp = g.Add == null ? null : g.Add + m0 * n + blk * Ob;
-            float* ap = g.A + m0 * k + k0, init = first ? bb : null, fadd = last && inKernel ? addp : null;
-            if (nblk == 2) Tile512x32Acc(ap, k, kl, wb, wStep, init, outp, n, fadd, relu);
-            else Tile512x16Acc(ap, k, kl, wb, init, outp, n, fadd, relu);
+            float* ap = ak + m0 * lda, init = first ? bb : null, fadd = last && inKernel ? addp : null;
+            if (nblk == 2) Tile512x32Acc(ap, lda, kl, wb, wStep, init, outp, n, fadd, relu);
+            else Tile512x16Acc(ap, lda, kl, wb, init, outp, n, fadd, relu);
             if (last && !inKernel)
                 for (int r = 0; r < Tile5; r++)
                     for (int h = 0; h < nblk; h++)
@@ -451,7 +451,7 @@ internal static unsafe partial class Nhwc
         for (int tile = fullEnd; tile < t1; tile++)
         {
             int m0 = tile * Tile5, rows = Math.Min(Tile5, m - m0);
-            for (int i = 0; i < Tile5; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            g.TailRows(ptrs, Tile5, m0, rows);
             long o = (long)m0 * n + blk * Ob;
             Tile512(ptrs, nblk, 1, k, wfull, wStep, bb, part);
             Epilogue512(part, rows, nblk, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes0, lanes1, act);
@@ -513,7 +513,7 @@ internal static unsafe partial class Nhwc
     /// (the generic path copies the first tap and read-modify-writes the output per tap).</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void MaxPool512(float* sp, int iw, int c, float* dp, int oh, int ow, int kh, int kw,
-        int[] rm, int[] cm, bool relu)
+        int[] rm, int[] cm, bool relu, int ldo)
     {
         For(oh, (long)oh * ow * c * kh * kw, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
         {
@@ -531,7 +531,7 @@ internal static unsafe partial class Nhwc
                         if (cc >= 0) taps[n++] = sp + ((long)r * iw + cc) * c;
                     }
                 }
-                float* o = dp + ((long)y * ow + x) * c;
+                float* o = dp + ((long)y * ow + x) * ldo;
                 if (n == 0) { Fill(o, c, 0f); continue; }
                 for (int ch = 0; ch < c; ch += 16)
                 {

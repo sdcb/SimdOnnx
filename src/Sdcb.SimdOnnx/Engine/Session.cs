@@ -95,6 +95,13 @@ internal sealed unsafe class InferenceSession : IDisposable
     public Span<float> GetSpan(int valueId)
     {
         CValue v = _plan.Values[valueId];
+        if (v.Buf >= 0 && v.RowStride > 0)
+        {
+            // strided channel slice: pixel 0 .. the last pixel's channels
+            int c = v.Shape[(v.Layout ?? Layout.Identity(v.Shape.Length))[^1]];
+            long px = v.ElementCount / c;
+            return new Span<float>(Arena + _offsets[v.Buf] + v.ViewOffset, checked((int)((px - 1) * v.RowStride + c)));
+        }
         if (v.Buf >= 0)
             return new Span<float>(Arena + _offsets[v.Buf], checked((int)v.ElementCount));
         if (v.Floats != null) return v.Floats;
@@ -326,22 +333,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                     GetSpan(n.Out[0]), values[n.Out[0]].PhysShape, p);
                 break;
             }
-            case ExecOp.Concat:
-            {
-                var p = (ConcatP)n.P!;
-                var ins = new FBuf[n.In.Length];
-                var shapes = new int[n.In.Length][];
-                for (int k = 0; k < n.In.Length; k++)
-                {
-                    CValue cv = values[n.In[k]];
-                    ins[k] = cv.Buf >= 0
-                        ? new FBuf(Arena + _offsets[cv.Buf], checked((int)cv.ElementCount))
-                        : new FBuf(cv.Floats!, 0, checked((int)cv.ElementCount));
-                    shapes[k] = cv.PhysShape;
-                }
-                Ops.Concat(ins, shapes, GetSpan(n.Out[0]), values[n.Out[0]].PhysShape, p.Axis);
-                break;
-            }
+            case ExecOp.Concat: RunConcat(n); break;
             case ExecOp.Copy:
                 GetIn(n.In[0]).CopyTo(GetSpan(n.Out[0]));
                 break;
@@ -461,17 +453,24 @@ internal sealed unsafe class InferenceSession : IDisposable
                             p, (NhwcConvPlan)p.KernelPlan!);
                     return true;
                 }
+                int ldo = values[n.Out[0]].RowStride;
                 // one call for the whole batch: kernels shard batch × rows in a single parallel region
                 ReadOnlySpan<float> addAll = p.AddValue >= 0 ? GetIn(p.AddValue) : ReadOnlySpan<float>.Empty;
+                if (p.ConcatIn is { } segs)
+                {
+                    ConvConcat(n, p, segs, nb * o[1] * o[2], o[3], addAll);
+                    return true;
+                }
                 Nhwc.Conv(GetIn(n.In[0]), i[1], i[2], i[3], GetSpan(n.Out[0]), o[1], o[2], o[3],
-                    p, (NhwcConvPlan)p.KernelPlan!, addAll, nb);
+                    p, (NhwcConvPlan)p.KernelPlan!, addAll, nb, ldo);
                 return true;
             }
             case ExecOp.MaxPool:
             {
                 int[] i = Nhwc4(values[n.In[0]]), o = Nhwc4(values[n.Out[0]]);
                 for (int b = 0; b < i[0]; b++)
-                    Nhwc.MaxPool(Img(n.In[0], b, i[0]), i[1], i[2], i[3], ImgOut(n.Out[0], b, i[0]), o[1], o[2], (PoolP)n.P!);
+                    Nhwc.MaxPool(Img(n.In[0], b, i[0]), i[1], i[2], i[3], ImgOut(n.Out[0], b, i[0]), o[1], o[2], (PoolP)n.P!,
+                        values[n.Out[0]].RowStride);
                 return true;
             }
             case ExecOp.AvgPool:
@@ -488,7 +487,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                 for (int b = 0; b < i[0]; b++)
                     Nhwc.ResizeBilinear(Img(n.In[0], b, i[0]), i[1], i[2], i[3], ImgOut(n.Out[0], b, i[0]), o[1], o[2],
                         p.Scales[2], p.Scales[3], p.FuseRelu ? ActivationKind.Relu : ActivationKind.None,
-                        n.In.Length > 1 ? Img(n.In[1], b, i[0]) : default, p.AddRelu, p.AlignCorners);
+                        n.In.Length > 1 ? Img(n.In[1], b, i[0]) : default, p.AddRelu, p.AlignCorners, values[n.Out[0]].RowStride);
                 return true;
             }
             case ExecOp.Pad:
@@ -543,12 +542,108 @@ internal sealed unsafe class InferenceSession : IDisposable
                 int[] i = Nhwc4(values[n.In[0]]), o = Nhwc4(values[n.Out[0]]);
                 for (int b = 0; b < i[0]; b++)
                     Nhwc.ResizeNearest(Img(n.In[0], b, i[0]), i[1], i[2], i[3], ImgOut(n.Out[0], b, i[0]), o[1], o[2], p.Scales[2], p.Scales[3],
-                        n.In.Length > 1 ? Img(n.In[1], b, i[0]) : default, p.AddRelu);
+                        n.In.Length > 1 ? Img(n.In[1], b, i[0]) : default, p.AddRelu, values[n.Out[0]].RowStride);
                 return true;
             }
             default:
                 return false;
         }
+    }
+
+    /// <summary>
+    /// Concat along a physical axis: per outer row, each input's row (count elements) in input order. Inputs
+    /// planned in place inside the output (<see cref="ConcatP.InPlace"/>) are skipped. No allocation per run.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private void RunConcat(ExecNode n)
+    {
+        var p = (ConcatP)n.P!;
+        CValue[] values = _plan.Values;
+        if (p.Rows is not { } rows)
+        {
+            // shapes are fixed per plan: computed once (a benign race between sessions computes the same value)
+            int[] os = values[n.Out[0]].PhysShape;
+            int inner = 1, outerRows = 1;
+            for (int d = p.Axis + 1; d < os.Length; d++) inner *= os[d];
+            for (int d = 0; d < p.Axis; d++) outerRows *= os[d];
+            int[] counts = new int[n.In.Length];
+            for (int k = 0; k < counts.Length; k++) counts[k] = values[n.In[k]].PhysShape[p.Axis] * inner;
+            p.Rows = rows = (outerRows, counts);
+        }
+        (int outer, int[] cnt) = rows;
+        bool[]? inPlace = p.InPlace;
+        Span<float> dst = GetSpan(n.Out[0]);
+        int ni = n.In.Length, total = 0, pitch = values[n.Out[0]].RowStride;
+        bool arena = true;
+        for (int k = 0; k < ni; k++)
+        {
+            total += cnt[k];
+            arena &= values[n.In[k]].Buf >= 0;
+        }
+        // a strided output (this concat is itself a channel slice of a wider one) keeps its rows pitch apart
+        if (pitch <= 0) pitch = total;
+        fixed (float* dp = dst)
+        {
+            if (outer >= 1024 && arena)
+            {
+                float** src = stackalloc float*[ni];
+                for (int k = 0; k < ni; k++)
+                    src[k] = inPlace is not null && inPlace[k] ? null : Arena + _offsets[values[n.In[k]].Buf] + values[n.In[k]].ViewOffset;
+                Nhwc.ConcatInner(src, cnt, ni, pitch, outer, dp);
+                return;
+            }
+            for (int o = 0; o < outer; o++)
+            {
+                long off = (long)o * pitch;
+                for (int k = 0; k < ni; k++)
+                {
+                    int count = cnt[k];
+                    if (count != 0 && (inPlace is null || !inPlace[k]))
+                        GetIn(n.In[k]).Slice(o * count, count).CopyTo(new Span<float>(dp + off, count));
+                    off += count;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 1x1 conv over a channel concat that was never materialized (<see cref="ConvP.ConcatIn"/>): the GEMM reads
+    /// its K blocks from the inputs in place; without a segmented GEMM on this tier (or with the scheduler
+    /// switched off) the concat is gathered into scratch and the conv runs as usual.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private void ConvConcat(ExecNode n, ConvP p, int[] segs, int m, int oc, ReadOnlySpan<float> add)
+    {
+        CValue[] values = _plan.Values;
+        var kp = (NhwcConvPlan)p.KernelPlan!;
+        int ns = segs.Length, k = 0;
+        float** sa = stackalloc float*[ns];
+        int* sk = stackalloc int[ns];
+        bool arena = true;
+        for (int s = 0; s < ns; s++)
+        {
+            CValue x = values[segs[s]];
+            arena &= x.Buf >= 0;
+            arena &= x.RowStride == 0;
+            sa[s] = x.Buf >= 0 ? Arena + _offsets[x.Buf] + x.ViewOffset : null;
+            sk[s] = checked((int)(x.ElementCount / m));
+            k += sk[s];
+        }
+        Span<float> dst = GetSpan(n.Out[0]);
+        if (arena && GemmSchedule.TryRunSegments(sa, sk, ns, m, dst, oc, kp, add, p.Act)) return;
+        float[] a = System.Buffers.ArrayPool<float>.Shared.Rent(checked(m * k));
+        try
+        {
+            for (int s = 0, c0 = 0; s < ns; c0 += sk[s], s++)
+            {
+                ReadOnlySpan<float> x = GetIn(segs[s]);
+                int w = sk[s];
+                for (int r = 0; r < m; r++) x.Slice(r * w, w).CopyTo(a.AsSpan(r * k + c0, w));
+            }
+            int[] o = Nhwc4(values[n.Out[0]]);
+            Nhwc.Conv(a.AsSpan(0, m * k), o[1], o[2], k, dst, o[1], o[2], oc, p, kp, add, o[0]);
+        }
+        finally { System.Buffers.ArrayPool<float>.Shared.Return(a); }
     }
 
     /// <summary>[N, H, W, C] of a rank-4 logical NCHW value. The layout pass guarantees NHWC-equivalent

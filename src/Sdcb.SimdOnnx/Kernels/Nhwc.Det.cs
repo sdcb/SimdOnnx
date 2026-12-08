@@ -176,8 +176,11 @@ internal static unsafe partial class Nhwc
     /// <summary>Nearest resize, asymmetric coordinates, floor rounding: src = floor(dst / scale).</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ResizeNearest(ReadOnlySpan<float> src, int ih, int iw, int c,
-        Span<float> dst, int oh, int ow, float sy, float sx, ReadOnlySpan<float> add = default, bool addRelu = false)
+        Span<float> dst, int oh, int ow, float sy, float sx, ReadOnlySpan<float> add = default, bool addRelu = false, int ldo = 0)
     {
+        if (ldo <= 0) ldo = c;
+        else if (ldo != c && !add.IsEmpty)
+            throw new NotSupportedException("resize addend with a strided output.");
         if (!add.IsEmpty && add.Length != dst.Length)
             throw new NotSupportedException($"resize addend has {add.Length} elems, expected {dst.Length}.");
         int[] xs = new int[ow];
@@ -189,10 +192,10 @@ internal static unsafe partial class Nhwc
             For(oh, (long)oh * ow * c, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 int ys = Math.Min((int)MathF.Floor(y / sy), ih - 1);
-                float* srow = sp + (long)ys * iw * c, orow = dp + (long)y * ow * c;
+                float* srow = sp + (long)ys * iw * c, orow = dp + (long)y * ow * ldo;
                 if (!hasAdd)
                 {
-                    for (int x = 0; x < ow; x++) Copy(srow + (long)xs[x] * c, orow + (long)x * c, c);
+                    for (int x = 0; x < ow; x++) Copy(srow + (long)xs[x] * c, orow + (long)x * ldo, c);
                     return;
                 }
                 // FPN top-down merge: out = up(x) + [relu](lateral)
@@ -369,16 +372,24 @@ internal static unsafe partial class Nhwc
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ConcatInner(float*[] ins, int[] counts, int outer, float* dst)
     {
-        int total = counts.Sum();
-        int chunk = Math.Max(1, 16384 / total), tasks = (outer + chunk - 1) / chunk;
-        For(tasks, (long)outer * total, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
+        fixed (float** p = ins) ConcatInner(p, counts, ins.Length, counts.Sum(), outer, dst);
+    }
+
+    /// <summary><see cref="ConcatInner(float*[], int[], int, float*)"/> over <paramref name="n"/> input
+    /// pointers (a null input is already in place and skipped); output rows <paramref name="pitch"/> floats
+    /// apart (Σ counts, or more for a channel slice of a wider tensor).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    public static void ConcatInner(float** ins, int[] counts, int n, int pitch, int outer, float* dst)
+    {
+        int chunk = Math.Max(1, 16384 / Math.Max(pitch, 1)), tasks = (outer + chunk - 1) / chunk;
+        For(tasks, (long)outer * pitch, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             for (int o = t * chunk, oe = Math.Min(outer, o + chunk); o < oe; o++)
             {
-                float* d = dst + (long)o * total;
-                for (int i = 0; i < ins.Length; i++)
+                float* d = dst + (long)o * pitch;
+                for (int i = 0; i < n; i++)
                 {
-                    Copy(ins[i] + (long)o * counts[i], d, counts[i]);
+                    if (ins[i] != null) Copy(ins[i] + (long)o * counts[i], d, counts[i]);
                     d += counts[i];
                 }
             }

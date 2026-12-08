@@ -291,8 +291,11 @@ internal static partial class GraphCompiler
                 nodes.Remove(sink);
             }
             else outputValues = [outputValue];   // the layout pass may have replaced it with a relayouted copy
+            // CPU only: GPU plans keep their concats (shaders address dense buffers)
+            Dictionary<int, (int parent, int off)>? subBufs = fuse && opt.Nhwc && !opt.Gpu && opt.FuseConcat && Env.Flag("NOFUSE_CONCAT") != "1"
+                ? FuseConcat(nodes, values, bufSize, inputValues, outputValues) : null;
             PlanArena(nodes, values, bufSize, inputValues, outputValues, opt.ReleaseInputs,
-                out int[] offsets, out int arenaFloats);
+                out int[] offsets, out int arenaFloats, subBufs);
             if (Env.Flag("DUMP") == "2")
             {
                 string Vs(int v) => v < 0 ? "-" : $"v{v}/b{values[v].Buf}[{string.Join('x', values[v].Shape)}]{(values[v].Layout is { } l && !Layout.IsIdentity(l) ? Layout.Str(l) : "")}";
@@ -302,9 +305,9 @@ internal static partial class GraphCompiler
                     string extra = m.P switch
                     {
                         TransposeP t => $" perm=[{string.Join(',', t.Perm)}]",
-                        ConvP c => $" k={c.Kernel[0]}x{c.Kernel[1]} s={c.Strides[0]} g={c.Group} add={Vs(c.AddValue)} act={c.Act}{(c.Pool is { } pl ? $" +maxpool{(pl.FuseRelu ? "+relu" : "")}" : "")}",
+                        ConvP c => $" k={c.Kernel[0]}x{c.Kernel[1]} s={c.Strides[0]} g={c.Group} add={Vs(c.AddValue)} act={c.Act}{(c.Pool is { } pl ? $" +maxpool{(pl.FuseRelu ? "+relu" : "")}" : "")}{(c.ConcatIn is { } ci ? $" concat=[{string.Join(' ', ci.Select(Vs))}]" : "")}",
                         GemmP g => $" act={g.Act}",
-                        ConcatP c => $" axis={c.Axis}",
+                        ConcatP c => $" axis={c.Axis}{(c.InPlace is { } ip ? $" inplace={ip.Count(x => x)}/{ip.Length}" : "")}",
                         EwP e => $" {e.Op} act={e.Act}",
                         _ => m.Ext is { } x ? $" {x.Name} {m.P}" : "",
                     };
@@ -1462,7 +1465,7 @@ internal static partial class GraphCompiler
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private static void PlanArena(List<ExecNode> nodes, List<CValue> values,
             List<int> bufSize, int[] inputValues, int[] outputValues, bool releaseInputs,
-            out int[] offsets, out int arenaFloats)
+            out int[] offsets, out int arenaFloats, Dictionary<int, (int parent, int off)>? subBufs = null)
         {
             int inputValue = inputValues[0];
             int outputValue = outputValues[0];
@@ -1498,6 +1501,24 @@ internal static partial class GraphCompiler
             // that writes it: it must not share space with that node's other outputs
             for (int b = 0; b < bufCount; b++)
                 if (def[b] != int.MaxValue && use[b] < def[b]) use[b] = def[b];
+            // sub-range buffers (in-place concat inputs, FuseConcat): placed inside their root buffer, which then
+            // lives from the first write into any part of it to the last read of any part
+            (int root, int off) Root(int b)
+            {
+                int off = 0;
+                while (subBufs!.TryGetValue(b, out var s)) { off += s.off; b = s.parent; }
+                return (b, off);
+            }
+            if (subBufs is not null)
+                foreach (int b in subBufs.Keys)
+                {
+                    if (def[b] == int.MaxValue) continue;
+                    int r = Root(b).root;
+                    def[r] = Math.Min(def[r], def[b]);
+                    use[r] = Math.Max(use[r], use[b]);
+                }
+            if (subBufs is not null)
+                foreach (int b in subBufs.Keys) def[b] = int.MaxValue;
             int inputBuf = values[inputValue].Buf;
             int outputBuf = values[outputValue].Buf;
             // inputs, in input order, are placed first and back to back: GPU sessions stage them as one region
@@ -1604,6 +1625,12 @@ internal static partial class GraphCompiler
                 offsets[ob] = arenaFloats;
                 arenaFloats += AlignUp(bufSize[ob]);
             }
+            if (subBufs is not null)
+                foreach (int b in subBufs.Keys)
+                {
+                    var (r, off) = Root(b);
+                    offsets[b] = offsets[r] < 0 ? -1 : offsets[r] + off;
+                }
             if (Env.Flag("DUMP") == "3")
             {
                 long peak = 0; int at = -1;

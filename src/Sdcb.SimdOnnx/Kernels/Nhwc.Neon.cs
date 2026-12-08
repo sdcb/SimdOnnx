@@ -278,7 +278,7 @@ internal static unsafe partial class Nhwc
     /// <see cref="TileNeonStore"/> math in place); row / lane tail tiles run the whole K on the first block.
     /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    internal static void GStripNeon(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    internal static void GStripNeon(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last, float* ak, long lda)
     {
         int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
         float* wfull = g.W + (long)blk * k * Ob, wb = wfull + (long)k0 * Ob, bb = g.Bias + blk * Ob;
@@ -290,9 +290,9 @@ internal static unsafe partial class Nhwc
         for (int tile = t0; tile < fullEnd; tile++)
         {
             long m0 = (long)tile * Tile;
-            for (int i = 0; i < Tile; i++) ptrs[i] = g.A + (m0 + i) * k;
+            for (int i = 0; i < Tile; i++) ptrs[i] = ak + (m0 + i) * lda;
             float* outp = g.Dst + m0 * n + blk * Ob;
-            TileNeonK(ptrs, 1, k0, kl, 0, wb, first ? bb : null, outp, n, relu);
+            TileNeonK(ptrs, 1, 0, kl, 0, wb, first ? bb : null, outp, n, relu);
             if (!post) continue;
             float* addp = g.Add == null ? null : g.Add + m0 * n + blk * Ob;
             for (int r = 0; r < Tile; r++)
@@ -311,7 +311,7 @@ internal static unsafe partial class Nhwc
         for (int tile = fullEnd; tile < t1; tile++)
         {
             int m0 = tile * Tile, rows = Math.Min(Tile, m - m0);
-            for (int i = 0; i < Tile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            g.TailRows(ptrs, Tile, m0, rows);
             long o = (long)m0 * n + blk * Ob;
             TileNeon(ptrs, rows, 1, k, wfull, bb, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes, act);
         }
@@ -376,15 +376,15 @@ internal static unsafe partial class Nhwc
                     ptrs[ky * Tile + i] = p;
                 }
             }
-            long o = (long)x0 * oc + blk * Ob;
+            long o = (long)x0 * a.Ldo + blk * Ob;
             if (direct && rows == Tile)
             {
                 // full tile, no residual / transcendental epilogue: store straight from the accumulators
-                TileNeonK(ptrs, kh, 0, run, (long)run * Ob, wb, bb, orow + o, oc, a.Act == ActivationKind.Relu);
+                TileNeonK(ptrs, kh, 0, run, (long)run * Ob, wb, bb, orow + o, a.Ldo, a.Act == ActivationKind.Relu);
                 continue;
             }
             TileNeonK(ptrs, kh, run, wb, bb, part, Ob);
-            TileNeonStore(part, rows, orow + o, arow != null ? arow + o : null, oc, lanes, a.Act);
+            TileNeonStore(part, rows, orow + o, arow != null ? arow + o : null, a.Ldo, lanes, a.Act);
         }
     }
 }

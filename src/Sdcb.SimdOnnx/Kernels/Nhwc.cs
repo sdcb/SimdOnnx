@@ -182,8 +182,28 @@ internal static unsafe partial class Nhwc
     /// <summary>NHWC conv over <paramref name="batch"/> contiguous images ([batch, ih, iw, ic] → [batch, oh, ow, oc]).</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Conv(ReadOnlySpan<float> src, int ih, int iw, int ic,
-        Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add, int batch = 1)
+        Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add, int batch = 1, int ldo = 0)
     {
+        if (ldo > 0 && ldo != oc)
+        {
+            // output = a channel slice of a wider tensor (pixels ldo floats apart, see GraphCompiler.FuseConcat):
+            // the direct conv stores with that stride, any other path through dense scratch
+            if (batch == 1 && add.IsEmpty && StridedConvPath(p, kp))
+            {
+                if (kp.WinoU is not null) WinogradConv(src, ih, iw, ic, dst, oh, ow, oc, p, kp, add, ldo);
+                else ConvDense(src, ih, iw, ic, dst, oh, ow, oc, p, kp, add, 1, ldo);
+                return;
+            }
+            float[] tmp = System.Buffers.ArrayPool<float>.Shared.Rent(checked(batch * oh * ow * oc));
+            try
+            {
+                Conv(src, ih, iw, ic, tmp.AsSpan(0, batch * oh * ow * oc), oh, ow, oc, p, kp, add, batch);
+                for (long px = 0, n = (long)batch * oh * ow; px < n; px++)
+                    tmp.AsSpan((int)(px * oc), oc).CopyTo(dst.Slice((int)(px * ldo), oc));
+            }
+            finally { System.Buffers.ArrayPool<float>.Shared.Return(tmp); }
+            return;
+        }
         if (!add.IsEmpty && add.Length != dst.Length)
             throw new NotSupportedException($"conv residual addend has {add.Length} elems, expected {dst.Length}.");
         if (batch > 1 && p.Kernel is [1, 1] && p.Strides is [1, 1] && p.Pads.All(x => x == 0))
@@ -215,6 +235,24 @@ internal static unsafe partial class Nhwc
             Conv1x1Sse(src, batch * oh * ow, ic, dst, oc, kp, add, p.Act);
             return;
         }
+        ConvDense(src, ih, iw, ic, dst, oh, ow, oc, p, kp, add, batch, 0);
+    }
+
+    /// <summary>
+    /// The conv stores its output with a pixel stride (a channel slice of a concat, see GraphCompiler.FuseConcat):
+    /// a dense KxK conv on the direct (Dense / Dense512) or Winograd path — not pointwise (a GEMM), not depthwise,
+    /// no fused pool. Decided from the op alone, so the compiler asks it before the weights are packed.
+    /// </summary>
+    internal static bool StridedConvPath(ConvP p, NhwcConvPlan? kp = null) =>
+        p.Group == 1 && p.Pool is null && !(p.Kernel is [1, 1] && p.Strides is [1, 1] && p.Pads.All(x => x == 0))
+        && (kp is null || !kp.Depthwise);
+
+    /// <summary>Depthwise / direct conv of <see cref="Conv"/> (pointwise and Winograd convs never get here);
+    /// <paramref name="ldo"/> &gt; 0: output pixels that many floats apart (direct path, one image).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private static void ConvDense(ReadOnlySpan<float> src, int ih, int iw, int ic,
+        Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add, int batch, int ldo)
+    {
         int kh = p.Kernel[0], kw = p.Kernel[1];
         // per-run tables from the shared pools: allocating them was most of a CPU run's garbage
         // dilated taps are no kw-adjacent run: the row kernels then gather them (see DenseRow)
@@ -226,9 +264,9 @@ internal static unsafe partial class Nhwc
             if (kp.Depthwise)
                 Depthwise(src, ih, iw, ic, dst, oh, ow, kh, kw, p.Strides[1], rm, cm, padVec, p.PadValue, kp, add, p.Act, batch);
             else if (UseAvx512)
-                Dense512(src, iw, ic, dst, oh, ow, oc, kh, kw, rm, cm, padVec, kp, add, p.Act);
+                Dense512(src, iw, ic, dst, oh, ow, oc, kh, kw, rm, cm, padVec, kp, add, p.Act, ldo);
             else
-                Dense(src, ih, iw, ic, dst, oh, ow, oc, kh, kw, rm, cm, padVec, kp, add, p.Act, batch);
+                Dense(src, ih, iw, ic, dst, oh, ow, oc, kh, kw, rm, cm, padVec, kp, add, p.Act, batch, ldo);
         }
         finally
         {
@@ -257,7 +295,7 @@ internal static unsafe partial class Nhwc
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Dense(ReadOnlySpan<float> src, int ih, int iw, int ic, Span<float> dst,
         int oh, int ow, int oc, int kh, int kw, int[] rm, int[] cm, float[] padVec,
-        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, int batch = 1)
+        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, int batch = 1, int ldo = 0)
     {
         int taps = kh * kw, nb = kp.Blocks, perImg = oh * nb;
         long inImg = (long)ih * iw * ic, outImg = (long)oh * ow * oc;
@@ -265,28 +303,30 @@ internal static unsafe partial class Nhwc
         fixed (float* sp0 = src, dp0 = dst, ap0 = add, wp0 = kp.W, bp0 = kp.Bias, pv0 = padVec)
         fixed (int* rm0 = rm, cm0 = cm)
         {
-            var a = new DenseArgs(sp0, wp0, bp0, pv0, rm0, cm0, iw, ic, ow, oc, kh, kw, nb, act, avx);
+            var a = new DenseArgs(sp0, wp0, bp0, pv0, rm0, cm0, iw, ic, ow, oc, kh, kw, nb, act, avx, ldo);
             float* dp = dp0, ap = ap0;
             For(batch * perImg, batch * outImg * taps * ic / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int b = t / perImg, r = t - b * perImg, y = r / nb, blk = r % nb;
-                long o = b * outImg + (long)y * ow * oc;
+                long o = b * outImg + (long)y * ow * a.Ldo;
                 DenseRow(b == 0 ? a : a.WithSrc(a.Src + b * inImg), y, blk, dp + o, hasAdd ? ap + o : null);
             });
         }
     }
 
-    /// <summary>Per-call direct-conv constants (pointers into pinned/fixed storage).</summary>
+    /// <summary>Per-call direct-conv constants (pointers into pinned/fixed storage). <see cref="Ldo"/>: floats
+    /// between output pixels (oc, or a concat's width when the output is a channel slice of it; the residual
+    /// addend, which a slice never has, uses the same stride).</summary>
     internal readonly unsafe struct DenseArgs(float* src, float* w, float* bias, float* padVec, int* rm, int* cm,
-        int iw, int ic, int ow, int oc, int kh, int kw, int nb, ActivationKind act, bool avx)
+        int iw, int ic, int ow, int oc, int kh, int kw, int nb, ActivationKind act, bool avx, int ldo = 0)
     {
         public readonly float* Src = src, W = w, Bias = bias, PadVec = padVec;
         public readonly int* Rm = rm, Cm = cm;
-        public readonly int Iw = iw, Ic = ic, Ow = ow, Oc = oc, Kh = kh, Kw = kw, Nb = nb;
+        public readonly int Iw = iw, Ic = ic, Ow = ow, Oc = oc, Kh = kh, Kw = kw, Nb = nb, Ldo = ldo > 0 ? ldo : oc;
         public readonly ActivationKind Act = act;
         public readonly bool Avx = avx;
 
-        public DenseArgs WithSrc(float* s) => new(s, W, Bias, PadVec, Rm, Cm, Iw, Ic, Ow, Oc, Kh, Kw, Nb, Act, Avx);
+        public DenseArgs WithSrc(float* s) => new(s, W, Bias, PadVec, Rm, Cm, Iw, Ic, Ow, Oc, Kh, Kw, Nb, Act, Avx, Ldo);
     }
 
     /// <summary>Output row <paramref name="y"/>, oc block <paramref name="blk"/> of a direct conv
@@ -343,11 +383,11 @@ internal static unsafe partial class Nhwc
                     ptrs[ky * Tile + i] = p;
                 }
             }
-            long o = (long)x0 * oc + blk * Ob;
+            long o = (long)x0 * a.Ldo + blk * Ob;
             float* outp = orow + o;
             float* addp = arow != null ? arow + o : null;
-            if (a.Avx) TileAvx(ptrs, rows, kh, run, wb, bb, outp, addp, oc, lanes, a.Act);
-            else TileVec(ptrs, rows, kh, run, wb, bb, outp, addp, oc, lanes, a.Act);
+            if (a.Avx) TileAvx(ptrs, rows, kh, run, wb, bb, outp, addp, a.Ldo, lanes, a.Act);
+            else TileVec(ptrs, rows, kh, run, wb, bb, outp, addp, a.Ldo, lanes, a.Act);
         }
     }
 
@@ -472,10 +512,11 @@ internal static unsafe partial class Nhwc
     /// AVX2 <see cref="GemmSchedule"/> strip: tiles [t0, t1) × oc block <paramref name="blk"/> for
     /// k in [k0, k0 + kl). Full tiles accumulate in dst (<see cref="TileAvxAcc"/>), the epilogue on the
     /// last K block (in the kernel for None / Relu, else <see cref="Store16"/> in place); tiles with a
-    /// row or lane tail run the whole K on the first block through <see cref="TileAvx"/>.
+    /// row or lane tail run the whole K on the first block through <see cref="TileAvx"/>. The block's A
+    /// columns start at <paramref name="ak"/> (row 0), rows <paramref name="lda"/> apart.
     /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    internal static void GStripAvx(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    internal static void GStripAvx(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last, float* ak, long lda)
     {
         int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
         float* wfull = g.W + (long)blk * k * Ob, wb = wfull + (long)k0 * Ob, bb = g.Bias + blk * Ob;
@@ -493,7 +534,7 @@ internal static unsafe partial class Nhwc
                 float* nx = outp + (long)Tile * n;
                 for (int r = 0; r < Tile; r++) Sse.Prefetch0(nx + (long)r * n);
             }
-            TileAvxAcc(g.A + m0 * k + k0, k, kl, wb, first ? bb : null, outp, n, last && inKernel ? addp : null, relu);
+            TileAvxAcc(ak + m0 * lda, lda, kl, wb, first ? bb : null, outp, n, last && inKernel ? addp : null, relu);
             if (last && !inKernel)
                 for (int r = 0; r < Tile; r++)
                 {
@@ -506,7 +547,7 @@ internal static unsafe partial class Nhwc
         for (int tile = fullEnd; tile < t1; tile++)
         {
             int m0 = tile * Tile, rows = Math.Min(Tile, m - m0);
-            for (int i = 0; i < Tile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            g.TailRows(ptrs, Tile, m0, rows);
             long o = (long)m0 * n + blk * Ob;
             TileAvx(ptrs, rows, 1, k, wfull, bb, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes, act);
         }
@@ -875,8 +916,9 @@ internal static unsafe partial class Nhwc
     // ======================== maxpool ========================
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void MaxPool(ReadOnlySpan<float> src, int ih, int iw, int c,
-        Span<float> dst, int oh, int ow, PoolP p)
+        Span<float> dst, int oh, int ow, PoolP p, int ldo = 0)
     {
+        if (ldo <= 0) ldo = c;
         int kh = p.Kernel[0], kw = p.Kernel[1];
         int[] rm = Map(oh, kh, p.Strides[0], p.Pads[0], ih, PadMode.Constant);
         int[] cm = Map(ow, kw, p.Strides[1], p.Pads[1], iw, PadMode.Constant);
@@ -885,12 +927,12 @@ internal static unsafe partial class Nhwc
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            if (UseAvx512 && c % 16 == 0) { MaxPool512(sp, iw, c, dp, oh, ow, kh, kw, rm, cm, relu); return; }
+            if (UseAvx512 && c % 16 == 0) { MaxPool512(sp, iw, c, dp, oh, ow, kh, kw, rm, cm, relu, ldo); return; }
             For(oh, (long)oh * ow * c * kh * kw, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 for (int x = 0; x < ow; x++)
                 {
-                    float* o = dp + ((long)y * ow + x) * c;
+                    float* o = dp + ((long)y * ow + x) * ldo;
                     bool any = false;
                     for (int ky = 0; ky < kh; ky++)
                     {
@@ -968,8 +1010,11 @@ internal static unsafe partial class Nhwc
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ResizeBilinear(ReadOnlySpan<float> src, int ih, int iw, int c,
         Span<float> dst, int oh, int ow, float sy, float sx, ActivationKind act,
-        ReadOnlySpan<float> add = default, bool addRelu = false, bool alignCorners = false)
+        ReadOnlySpan<float> add = default, bool addRelu = false, bool alignCorners = false, int ldo = 0)
     {
+        if (ldo <= 0) ldo = c;
+        else if (ldo != c && !add.IsEmpty)
+            throw new NotSupportedException("resize addend with a strided output.");
         if (!add.IsEmpty && add.Length != dst.Length)
             throw new NotSupportedException($"resize addend has {add.Length} elems, expected {dst.Length}.");
         int[] y0 = new int[oh], y1 = new int[oh], x0 = new int[ow], x1 = new int[ow];
@@ -990,7 +1035,7 @@ internal static unsafe partial class Nhwc
                     var vY16 = Vector512.Create(wY);
                     for (int x = 0; x < ow; x++)
                     {
-                        long ob = ((long)y * ow + x) * c;
+                        long ob = ((long)y * ow + x) * ldo;
                         ResizePixel512(r0 + (long)x0[x] * c, r0 + (long)x1[x] * c, r1 + (long)x0[x] * c, r1 + (long)x1[x] * c,
                             Vector512.Create(wx[x]), vY16, c, relu, hasAdd ? ap + ob : null, addRelu, dp + ob);
                     }
@@ -998,7 +1043,7 @@ internal static unsafe partial class Nhwc
                 }
                 for (int x = 0; x < ow; x++)
                 {
-                    long ob = ((long)y * ow + x) * c;
+                    long ob = ((long)y * ow + x) * ldo;
                     ResizePixel(r0 + (long)x0[x] * c, r0 + (long)x1[x] * c, r1 + (long)x0[x] * c, r1 + (long)x1[x] * c,
                         wx[x], wY, new Vector<float>(wx[x]), vY, c, relu, hasAdd ? ap + ob : null, addRelu, dp + ob);
                 }

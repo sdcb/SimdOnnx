@@ -5,13 +5,42 @@ namespace Sdcb.SimdOnnx.Kernels;
 
 /// <summary>Per-call operands of a dense GEMM through the NHWC conv micro-kernels:
 /// dst[M,N] = act(A[M,K]·W + bias (+ add)), A rows contiguous (stride K), dst / add rows stride N,
-/// W packed [N/16][K][16] (<see cref="Nhwc.Pack"/> of a 1x1 conv, <see cref="Nhwc.PackGemm"/>).</summary>
+/// W packed [N/16][K][16] (<see cref="Nhwc.Pack"/> of a 1x1 conv, <see cref="Nhwc.PackGemm"/>).
+/// Segmented A (<see cref="Segs"/> &gt; 0, <see cref="A"/> null): A = [A_0 | A_1 | ...] along K, segment s
+/// dense [M, SegK[s]] at SegA[s] — a channel concat read in place (<see cref="ConvP.ConcatIn"/>).</summary>
 internal readonly unsafe struct GemmArgs(float* a, int m, int k, float* w, float* bias, int nb,
-    float* dst, int n, float* add, ActivationKind act)
+    float* dst, int n, float* add, ActivationKind act, float** segA = null, int* segK = null, int segs = 0)
 {
     public readonly float* A = a, W = w, Bias = bias, Dst = dst, Add = add;
     public readonly int M = m, K = k, Nb = nb, N = n;
     public readonly ActivationKind Act = act;
+    public readonly float** SegA = segA;
+    public readonly int* SegK = segK;
+    public readonly int Segs = segs;
+
+    /// <summary>ptrs[i] = full-K row m0 + min(i, rows - 1) of A (tail tiles); a segmented A gathers the rows
+    /// into thread-local scratch first.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    public void TailRows(float** ptrs, int mr, long m0, int rows)
+    {
+        if (Segs == 0)
+        {
+            for (int i = 0; i < mr; i++) ptrs[i] = A + (m0 + Math.Min(i, rows - 1)) * K;
+            return;
+        }
+        float* s = Nhwc.Pinned(ref GemmSchedule.t_rows, rows * K);
+        for (int r = 0; r < rows; r++)
+        {
+            float* d = s + (long)r * K;
+            for (int j = 0; j < Segs; j++)
+            {
+                int kj = SegK[j];
+                Buffer.MemoryCopy(SegA[j] + (m0 + r) * kj, d, kj * 4L, kj * 4L);
+                d += kj;
+            }
+        }
+        for (int i = 0; i < mr; i++) ptrs[i] = s + (long)Math.Min(i, rows - 1) * K;
+    }
 }
 
 /// <summary>
@@ -61,9 +90,10 @@ internal static unsafe class GemmSchedule
     internal readonly struct Plan
     {
         public readonly Tier Tier;
-        public readonly int Mr, U, Mt, Nu, Kc, Nk, Mcs, Gm, Gn;
+        public readonly int Mr, U, Mt, Nu, Kc, Nk, Mcs, Gm, Gn, KcMax;
 
-        public Plan(Tier tier, int m, int k, int nb, int n, int threads)
+        /// <summary><paramref name="segK"/> (segmented A): every segment is cut into K blocks of its own.</summary>
+        public Plan(Tier tier, int m, int k, int nb, int n, int threads, int* segK = null, int segs = 0)
         {
             Tier = tier;
             Mr = tier switch { Tier.Avx512 => Nhwc.Tile5, Tier.Packed => Nhwc.PkTile, _ => Nhwc.Tile };
@@ -71,10 +101,23 @@ internal static unsafe class GemmSchedule
             Mt = (m + Mr - 1) / Mr;
             Nu = (nb + U - 1) / U;
             // the WASM tier has no accumulate kernel: K stays whole
-            int kcMax = tier == Tier.Packed ? int.MaxValue : PanelBytes / (U * Nhwc.Ob * 4);
-            Nk = (k + kcMax - 1) / kcMax;
-            if (Nk < 1) Nk = 1;
-            Kc = (k + Nk - 1) / Nk;
+            int kcMax = KcMax = tier == Tier.Packed ? int.MaxValue : PanelBytes / (U * Nhwc.Ob * 4);
+            if (segs == 0)
+            {
+                Nk = (k + kcMax - 1) / kcMax;
+                if (Nk < 1) Nk = 1;
+                Kc = (k + Nk - 1) / Nk;
+            }
+            else
+            {
+                Nk = Kc = 0;
+                for (int s = 0; s < segs; s++)
+                {
+                    (int nks, int kcs) = SegBlocks(segK[s], kcMax);
+                    Nk += nks;
+                    Kc = Math.Max(Kc, kcs);
+                }
+            }
             long work = (long)m * n * k / 64;
             int p = work < 32768 ? 1 : threads;
             (Gm, Gn) = Grid(Mt, Nu, Mr, U * Nhwc.Ob, m, n, p);
@@ -85,6 +128,13 @@ internal static unsafe class GemmSchedule
         }
 
         public int Tasks => Gm * Gn;
+
+        /// <summary>K blocks of one A segment: ⌈ks / kcMax⌉ near-equal blocks.</summary>
+        internal static (int nk, int kc) SegBlocks(int ks, int kcMax)
+        {
+            int nk = Math.Max(1, (ks + kcMax - 1) / kcMax);
+            return (nk, (ks + nk - 1) / nk);
+        }
 
         /// <summary>gm × gn ≤ p tasks minimizing the largest task's work (⌈Mt/gm⌉·MR px × ⌈Nu/gn⌉·NR oc
         /// MACs per k; idle threads show up as a larger task) plus 2 MAC-equivalents per float each
@@ -103,6 +153,39 @@ internal static unsafe class GemmSchedule
             }
             return (bm, bn);
         }
+    }
+
+    [ThreadStatic] internal static float[]? t_rows;
+
+    /// <summary>A segmented A (<see cref="TryRunSegments"/>) runs on this tier: every tier with an accumulate
+    /// kernel (the WASM tier keeps K whole, the Vector fallback has no schedule).</summary>
+    internal static bool SegmentsSupported => Nhwc.GemmSched && Current is Tier.Avx512 or Tier.Avx2 or Tier.Sse or Tier.Neon;
+
+    /// <summary>
+    /// dst = act([A_0 | A_1 | ...]·W + bias (+ add)) with A_s dense [m, segK[s]] at segA[s]: the K blocks follow
+    /// the segments, so a channel concat feeding a 1x1 conv is read in place. Bit-identical to
+    /// <see cref="TryRun"/> over the materialized A (same per-element op order). False = caller's fallback.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static bool TryRunSegments(float** segA, int* segK, int segs, int m, Span<float> dst, int n,
+        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
+    {
+        if (!SegmentsSupported || m <= 0 || segs <= 0) return false;
+        int k = 0;
+        for (int s = 0; s < segs; s++)
+        {
+            if (segK[s] <= 0) return false;
+            k += segK[s];
+        }
+        fixed (float* dp = dst, adp = add, wp = kp.W, bp = kp.Bias)
+        {
+            for (int s = 0; s < segs; s++) if (segA[s] == dp) return false;
+            var g = new GemmArgs(null, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act, segA, segK, segs);
+            var plan = new Plan(Current, m, k, kp.Blocks, n, Par.Threads, segK, segs);
+            if (plan.Tasks == 1) RunTask(g, plan, 0, 0);
+            else Par.For(0, plan.Tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) => RunTask(g, plan, t / plan.Gn, t % plan.Gn));
+        }
+        return true;
     }
 
     /// <summary>Runs dst = act(a·W + bias (+ add)) when a SIMD tier is active; false = caller's fallback.</summary>
@@ -131,22 +214,45 @@ internal static unsafe class GemmSchedule
         for (int ms = t0; ms < t1; ms += p.Mcs)
         {
             int me = Math.Min(t1, ms + p.Mcs);
-            for (int kb = 0; kb < p.Nk; kb++)
+            if (g.Segs == 0)
             {
-                int k0 = kb * p.Kc, kl = Math.Min(p.Kc, g.K - k0);
-                bool first = kb == 0, last = kb == p.Nk - 1;
-                for (int u = u0; u < u1; u++)
+                for (int kb = 0; kb < p.Nk; kb++)
                 {
-                    int blk = u * p.U;
-                    switch (p.Tier)
-                    {
-                        case Tier.Avx2: Nhwc.GStripAvx(g, ms, me, blk, k0, kl, first, last); break;
-                        case Tier.Avx512: Nhwc.GStrip512(g, ms, me, blk, k0, kl, first, last); break;
-                        case Tier.Sse: Nhwc.GStripSse(g, ms, me, blk, k0, kl, first, last); break;
-                        case Tier.Neon: Nhwc.GStripNeon(g, ms, me, blk, k0, kl, first, last); break;
-                        case Tier.Packed: Nhwc.GStripPk(g, ms, me, blk); break;
-                    }
+                    int k0 = kb * p.Kc, kl = Math.Min(p.Kc, g.K - k0);
+                    Units(g, p, ms, me, u0, u1, k0, kl, kb == 0, kb == p.Nk - 1, g.A + k0, g.K);
                 }
+                continue;
+            }
+            // segmented A: K blocks within each segment (row stride = the segment's width)
+            for (int s = 0, kb = 0, ks0 = 0; s < g.Segs; ks0 += g.SegK[s], s++)
+            {
+                int ks = g.SegK[s];
+                (int nks, int kcs) = Plan.SegBlocks(ks, p.KcMax);
+                for (int j = 0; j < nks; j++, kb++)
+                {
+                    int c0 = j * kcs, kl = Math.Min(kcs, ks - c0);
+                    Units(g, p, ms, me, u0, u1, ks0 + c0, kl, kb == 0, kb == p.Nk - 1, g.SegA[s] + c0, ks);
+                }
+            }
+        }
+    }
+
+    /// <summary>N units [u0, u1) of M sub-block [ms, me) for K block [k0, k0 + kl), its A columns at
+    /// <paramref name="ak"/> (row 0) with row stride <paramref name="lda"/>.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private static void Units(in GemmArgs g, in Plan p, int ms, int me, int u0, int u1, int k0, int kl, bool first, bool last,
+        float* ak, long lda)
+    {
+        for (int u = u0; u < u1; u++)
+        {
+            int blk = u * p.U;
+            switch (p.Tier)
+            {
+                case Tier.Avx2: Nhwc.GStripAvx(g, ms, me, blk, k0, kl, first, last, ak, lda); break;
+                case Tier.Avx512: Nhwc.GStrip512(g, ms, me, blk, k0, kl, first, last, ak, lda); break;
+                case Tier.Sse: Nhwc.GStripSse(g, ms, me, blk, k0, kl, first, last, ak, lda); break;
+                case Tier.Neon: Nhwc.GStripNeon(g, ms, me, blk, k0, kl, first, last, ak, lda); break;
+                case Tier.Packed: Nhwc.GStripPk(g, ms, me, blk); break;
             }
         }
     }

@@ -72,14 +72,16 @@ internal static unsafe partial class Nhwc
     {
         public readonly float* Src, U, Bias, PadVec;
         public readonly int Ih, Iw, Ic, Oh, Ow, Oc, Tw, T, Nb, PadT, PadL;
+        /// <summary>Floats between output pixels (oc, or more for a channel slice of a concat).</summary>
+        public readonly int Ldo;
         public readonly bool Reflect, Avx, Avx512, Pk, Sse;
         public readonly ActivationKind Act;
 
         public WinoArgs(float* src, float* u, float* bias, float* padVec, int ih, int iw, int ic,
-            int oh, int ow, int oc, int nb, ConvP p)
+            int oh, int ow, int oc, int nb, ConvP p, int ldo = 0)
         {
             Src = src; U = u; Bias = bias; PadVec = padVec;
-            Ih = ih; Iw = iw; Ic = ic; Oh = oh; Ow = ow; Oc = oc; Nb = nb;
+            Ih = ih; Iw = iw; Ic = ic; Oh = oh; Ow = ow; Oc = oc; Nb = nb; Ldo = ldo > 0 ? ldo : oc;
             Tw = (ow + 3) / 4;
             Avx512 = UseAvx512;
             Avx = UseAvx;
@@ -97,14 +99,14 @@ internal static unsafe partial class Nhwc
 
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void WinogradConv(ReadOnlySpan<float> src, int ih, int iw, int ic,
-        Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add)
+        Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add, int ldo = 0)
     {
         float[] padVec = new float[ic];
         Array.Fill(padVec, p.PadValue);
         bool hasAdd = !add.IsEmpty;
         fixed (float* sp = src, dp0 = dst, ap0 = add, up = kp.WinoU, bp = kp.Bias, pv = padVec)
         {
-            var a = new WinoArgs(sp, up, bp, pv, ih, iw, ic, oh, ow, oc, kp.Blocks, p);
+            var a = new WinoArgs(sp, up, bp, pv, ih, iw, ic, oh, ow, oc, kp.Blocks, p, ldo);
             int nt = (oh + 3) / 4 * a.Tw, chunks = (nt + a.T - 1) / a.T;
             float* dp = dp0, ap = hasAdd ? ap0 : null;
             if (UseNeon && 36L * a.Nb * ic * Ob > NeonWinoUFloats)
@@ -182,17 +184,18 @@ internal static unsafe partial class Nhwc
                 {
                     int blk = blk0 + h;
                     WinoOutput(M + h * Ob, (long)T * mRow, mRow, tn, t0, tw, oh, ow, oc, blk * Ob, a.Bias + blk * Ob,
-                        dp, ap, rowBase, a.Act, tmp, avx, avx512);
+                        dp, ap, rowBase, a.Act, tmp, avx, avx512, a.Ldo);
                 }
             }
         }
     }
 
     /// <summary>Output transform + bias/residual/activation epilogue of one 16-oc block for tn tiles;
-    /// tile t's 36 products are m[xi*mStride + t*mRow + 0..15].</summary>
+    /// tile t's 36 products are m[xi*mStride + t*mRow + 0..15]. Output (and addend) pixels are <paramref name="ldo"/>
+    /// floats apart.</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void WinoOutput(float* m, long mStride, int mRow, int tn, int t0, int tw, int oh, int ow, int oc,
-        int ocOff, float* bb, float* dp, float* ap, int rowBase, ActivationKind act, float* tmp, bool avx, bool avx512)
+        int ocOff, float* bb, float* dp, float* ap, int rowBase, ActivationKind act, float* tmp, bool avx, bool avx512, int ldo)
     {
         int lanes = Math.Min(Ob, oc - ocOff);
         bool fast512 = avx512 && lanes == Ob && act is ActivationKind.None or ActivationKind.Relu;
@@ -212,7 +215,7 @@ internal static unsafe partial class Nhwc
                 {
                     int ox = tx * 4 + px;
                     if (ox >= ow) break;
-                    long o = ((long)(oy - rowBase) * ow + ox) * oc + ocOff;
+                    long o = ((long)(oy - rowBase) * ow + ox) * ldo + ocOff;
                     float* tp = tmp + (py * 4 + px) * Ob;
                     if (fast512)
                     {

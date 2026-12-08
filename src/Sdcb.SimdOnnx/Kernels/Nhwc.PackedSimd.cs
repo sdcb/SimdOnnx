@@ -150,9 +150,9 @@ internal static unsafe partial class Nhwc
                     ptrs[ky * PkTile + i] = p;
                 }
             }
-            long o = (long)x0 * oc + blk * Ob;
+            long o = (long)x0 * a.Ldo + blk * Ob;
             TilePkK(ptrs, PkTile, kh, run, (long)run * Ob, wb, bb, part, Ob);
-            StorePk(part, rows, orow + o, arow != null ? arow + o : null, oc, lanes, a.Act);
+            StorePk(part, rows, orow + o, arow != null ? arow + o : null, a.Ldo, lanes, a.Act);
         }
     }
 

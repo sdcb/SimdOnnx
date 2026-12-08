@@ -71,7 +71,7 @@ internal static unsafe partial class Nhwc
                 int blk = j % nb, t0 = j / nb * 16;
                 float* tmp = stackalloc float[16 * Ob];
                 WinoOutput(M + ((long)blk * tg + t0) * Ob, (long)nb * tg * Ob, Ob, Math.Min(16, tn - t0), g0 + t0,
-                    tw, oh, ow, oc, blk * Ob, ca.Bias + blk * Ob, dp, ap, 0, ca.Act, tmp, false, false);
+                    tw, oh, ow, oc, blk * Ob, ca.Bias + blk * Ob, dp, ap, 0, ca.Act, tmp, false, false, ca.Ldo);
             });
         }
     }

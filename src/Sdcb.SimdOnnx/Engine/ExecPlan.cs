@@ -131,6 +131,9 @@ internal sealed class ConvP
     public object? KernelPlan;       // packed weights / kernel choice, filled at plan build
     // NHWC plans: fused 2x2/2 max pool epilogue — Out[0] is the pooled tensor
     public PoolP? Pool;
+    /// <summary>CPU NHWC plans, 1x1 convs: In[0] is a channel concat of these values (dense NHWC, in order) that is
+    /// never materialized — the GEMM reads its K blocks from them in place (In[0] has no buffer then).</summary>
+    public int[]? ConcatIn;
 }
 
 internal sealed class PoolP
@@ -313,6 +316,12 @@ internal sealed class SliceP
 internal sealed class ConcatP
 {
     public int Axis;
+    /// <summary>CPU plans: inputs already written in place inside the output buffer (their buffers are
+    /// sub-ranges of it, see GraphCompiler.FuseConcat), which the kernel skips; null = none.</summary>
+    public bool[]? InPlace;
+    /// <summary>Session cache (physical shapes are fixed per plan): rows before the axis and per-input row
+    /// widths (elements per outer row).</summary>
+    internal (int outer, int[] counts)? Rows;
 }
 
 /// <summary>A resolved tensor value: compile-time constant or activation.</summary>
@@ -328,6 +337,12 @@ internal sealed class CValue
     public int[]? Layout;
     /// <summary>Zero-copy view source (reshape/squeeze/unsqueeze/identity); -1 none.</summary>
     public int AliasOf = -1;
+    /// <summary>CPU plans: &gt; 0 = a channel slice of a wider channels-last tensor in <see cref="Buf"/> (a concat input
+    /// its producer writes in place, GraphCompiler.FuseConcat): element <see cref="ViewOffset"/> holds pixel 0,
+    /// pixels are RowStride floats apart. 0 = dense.</summary>
+    public int RowStride;
+    /// <summary>Element offset of a strided view (<see cref="RowStride"/>) into its buffer.</summary>
+    public int ViewOffset;
     /// <summary>Precision-sensitive activation (sampling coordinates, ...): GPU plans holding one use fp32
     /// storage (<see cref="ExecPlan.ExactStorage"/>). Runtime integers count as exact without the flag.</summary>
     public bool Exact;
@@ -374,6 +389,7 @@ internal sealed class ExecNode
         if (Ext is null)
             return P switch
             {
+                ConvP { ConcatIn: { } ci } c => ConvRefs(c, ci),
                 ConvP { BiasValue: >= 0, AddValue: >= 0 } c => [c.BiasValue, c.AddValue],
                 ConvP { BiasValue: >= 0 } c => [c.BiasValue],
                 ConvP { AddValue: >= 0 } c => [c.AddValue],
@@ -387,11 +403,24 @@ internal sealed class ExecNode
         return ParamRefsWithExt();
     }
 
+    private static int[] ConvRefs(ConvP c, int[] concatIn)
+    {
+        var r = new List<int>(concatIn.Length + 2);
+        if (c.BiasValue >= 0) r.Add(c.BiasValue);
+        if (c.AddValue >= 0) r.Add(c.AddValue);
+        r.AddRange(concatIn);
+        return [.. r];
+    }
+
     private IEnumerable<int> ParamRefsWithExt()
     {
         switch (P)
         {
-            case ConvP c: if (c.BiasValue >= 0) yield return c.BiasValue; if (c.AddValue >= 0) yield return c.AddValue; break;
+            case ConvP c:
+                if (c.BiasValue >= 0) yield return c.BiasValue;
+                if (c.AddValue >= 0) yield return c.AddValue;
+                if (c.ConcatIn is { } ci) foreach (int v in ci) yield return v;
+                break;
             case GemmP g: if (g.BiasValue >= 0) yield return g.BiasValue; break;
             case ConvTP t: if (t.BiasValue >= 0) yield return t.BiasValue; break;
         }
@@ -544,6 +573,12 @@ internal sealed record CompileOptions(bool Nhwc, bool PhysicalIo = false, bool M
     /// compute in fp32 (no fp16 rounding of max(b, eps) in between). On by default.
     /// </summary>
     public bool FuseSafeDiv { get; init; } = true;
+    /// <summary>
+    /// CPU NHWC plans: remove Concat copies (inputs read in place by 1x1 convs, or written in place by their
+    /// producers; GraphCompiler.FuseConcat). On by default (SIMDONNX_NOFUSE_CONCAT=1 turns it off); the output is
+    /// identical. GPU plans never get it.
+    /// </summary>
+    public bool FuseConcat { get; init; } = true;
     public bool Gpu => Target != PlanTarget.Cpu;
     /// <summary>SIMDONNX_NHWC=0 (or legacy GCDRNET_NHWC=0) forces the all-NCHW plan (A/B oracle).</summary>
     public static bool DefaultNhwc { get; } = Env.Flag("NHWC") != "0";

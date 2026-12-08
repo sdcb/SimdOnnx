@@ -543,7 +543,7 @@ internal static unsafe partial class Nhwc
     /// tail tiles run the whole K on the first block (<see cref="TileSseK"/> / <see cref="TileSseTail12"/>).
     /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    internal static void GStripSse(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    internal static void GStripSse(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last, float* ak, long lda)
     {
         int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
         float* wfull = g.W + (long)blk * k * Ob, bb = g.Bias + blk * Ob;
@@ -553,7 +553,7 @@ internal static unsafe partial class Nhwc
         {
             long m0 = (long)t0 * SseTile, o = m0 * n + blk * Ob;
             bool relu = last && act == ActivationKind.Relu && g.Add == null;
-            GStripSseK(g.A + m0 * k + k0, k, fullEnd - t0, kl, wfull + (long)k0 * Ob, first ? bb : null, g.Dst + o, n, relu);
+            GStripSseK(ak + m0 * lda, lda, fullEnd - t0, kl, wfull + (long)k0 * Ob, first ? bb : null, g.Dst + o, n, relu);
             if (last && !relu && (act != ActivationKind.None || g.Add != null))
                 StoreSse(g.Dst + o, (fullEnd - t0) * SseTile, g.Dst + o, g.Add == null ? null : g.Add + o, n, Ob, act, n);
         }
@@ -563,7 +563,7 @@ internal static unsafe partial class Nhwc
         for (int tile = fullEnd; tile < t1; tile++)
         {
             int m0 = tile * SseTile, rows = Math.Min(SseTile, m - m0);
-            for (int i = 0; i < SseTile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            g.TailRows(ptrs, SseTile, m0, rows);
             if (rows <= 2) TileSseTail12(ptrs, SseTile, rows, 1, k, (long)k * Ob, wfull, bb, part, Ob);
             else TileSseK(ptrs, SseTile, 1, k, (long)k * Ob, wfull, bb, part, Ob);
             long o = (long)m0 * n + blk * Ob;
@@ -608,12 +608,12 @@ internal static unsafe partial class Nhwc
                     ptrs[ky * SseTile + i] = p;
                 }
             }
-            long o = (long)x0 * oc + blk * Ob;
+            long o = (long)x0 * a.Ldo + blk * Ob;
             if (rows <= 2)
                 TileSseTail12(ptrs, SseTile, rows, kh, run, (long)run * Ob, wb, bb, part, Ob);
             else
                 TileSseK(ptrs, SseTile, kh, run, (long)run * Ob, wb, bb, part, Ob);
-            StoreSse(part, rows, orow + o, arow != null ? arow + o : null, oc, lanes, a.Act);
+            StoreSse(part, rows, orow + o, arow != null ? arow + o : null, a.Ldo, lanes, a.Act);
         }
     }
 
