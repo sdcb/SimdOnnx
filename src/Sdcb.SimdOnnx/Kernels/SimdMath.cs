@@ -51,6 +51,7 @@ internal static class SimdMath
         return y * pow2n;
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Exp(ReadOnlySpan<float> src, Span<float> dst)
     {
         int n = src.Length, i = 0, VL = Vector<float>.Count;
@@ -64,6 +65,7 @@ internal static class SimdMath
     internal static Vector<float> SigmoidV(Vector<float> x) =>
         Vector<float>.One / (Vector<float>.One + Exp(-x));
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Sigmoid(ReadOnlySpan<float> src, Span<float> dst)
     {
         int n = src.Length, i = 0, VL = Vector<float>.Count;
@@ -90,6 +92,7 @@ internal static class SimdMath
         return y * sign;
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Erf(ReadOnlySpan<float> src, Span<float> dst)
     {
         int n = src.Length, i = 0, VL = Vector<float>.Count;
@@ -103,6 +106,7 @@ internal static class SimdMath
     internal static Vector<float> GeluV(Vector<float> x) =>
         new Vector<float>(0.5f) * x * (Vector<float>.One + ErfV(x * new Vector<float>(0.70710678118654752f)));
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Gelu(ReadOnlySpan<float> src, Span<float> dst)
     {
         int n = src.Length, i = 0, VL = Vector<float>.Count;

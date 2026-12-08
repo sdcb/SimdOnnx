@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.Intrinsics;
 using System.Runtime.Intrinsics.X86;
 using Sdcb.SimdOnnx.Engine;
@@ -15,6 +16,7 @@ internal static unsafe partial class Ops
         fixed (float* s = src, d = dst) Act.Apply(s, d, src.Length, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Sqrt(ReadOnlySpan<float> src, Span<float> dst)
     {
         int i = 0, VL = Vector<float>.Count;
@@ -25,6 +27,7 @@ internal static unsafe partial class Ops
     }
 
     /// <summary>Row softmax over contiguous rows of length <paramref name="c"/>.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Softmax(ReadOnlySpan<float> src, Span<float> dst, int c)
     {
         int rows = src.Length / c;
@@ -35,6 +38,7 @@ internal static unsafe partial class Ops
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void SoftmaxRow(float* s, float* d, int c)
     {
         float max = float.NegativeInfinity;
@@ -75,6 +79,7 @@ internal static unsafe partial class Ops
     }
 
     /// <summary>dst[r] = mean of row r (rows of length <paramref name="c"/>).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ReduceMeanLast(ReadOnlySpan<float> src, Span<float> dst, int c)
     {
         int rows = src.Length / c;
@@ -92,6 +97,7 @@ internal static unsafe partial class Ops
     }
 
     /// <summary>Batched row-major MatMul: a [.., M, K] × b [.., K, N] → [.., M, N] (numpy batch broadcast).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void MatMul(ReadOnlySpan<float> a, int[] aShape, ReadOnlySpan<float> b, int[] bShape,
         Span<float> dst, int[] outShape)
     {
@@ -136,6 +142,7 @@ internal static unsafe partial class Ops
     }
 
     /// <summary>NCHW global average pool (reference path).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void GlobalAvgPool(ReadOnlySpan<float> src, int[] inShape, Span<float> dst)
     {
         int nc = inShape[0] * inShape[1], hw = inShape[2] * inShape[3];
@@ -148,6 +155,7 @@ internal static unsafe partial class Ops
     }
 
     /// <summary>NCHW average pool (reference path for non-NHWC plans).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void AvgPool(ReadOnlySpan<float> src, int[] inShape, Span<float> dst, int[] outShape, PoolP p)
     {
         int nc = inShape[0] * inShape[1], ih = inShape[2], iw = inShape[3];
@@ -182,6 +190,7 @@ internal static unsafe partial class Ops
 internal static unsafe partial class Nhwc
 {
     /// <summary>NHWC average pool of one image ([ih, iw, c] → [oh, ow, c]).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void AvgPool(ReadOnlySpan<float> src, int ih, int iw, int c,
         Span<float> dst, int oh, int ow, PoolP p)
     {
@@ -192,7 +201,7 @@ internal static unsafe partial class Nhwc
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            For(oh, (long)oh * ow * c * kh * kw, y =>
+            For(oh, (long)oh * ow * c * kh * kw, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 for (int x = 0; x < ow; x++)
                 {

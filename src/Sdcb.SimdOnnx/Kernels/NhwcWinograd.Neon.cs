@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace Sdcb.SimdOnnx.Kernels;
 
 /// <summary>
@@ -16,6 +18,7 @@ internal static unsafe partial class Nhwc
 
     [ThreadStatic] internal static float[]? t_wgV, t_wgM;
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void WinogradGrouped(in WinoArgs a, float* dp, float* ap)
     {
         int ic = a.Ic, nb = a.Nb, tw = a.Tw, oh = a.Oh, ow = a.Ow, oc = a.Oc;
@@ -27,7 +30,7 @@ internal static unsafe partial class Nhwc
         for (int g0 = 0; g0 < nt; g0 += tg)
         {
             int tn = Math.Min(tg, nt - g0);
-            Par.For(0, (tn + 7) / 8, k =>
+            Par.For(0, (tn + 7) / 8, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (k) =>
             {
                 float** dp6 = stackalloc float*[36];
                 for (int t = k * 8, te = Math.Min(tn, t + 8); t < te; t++)
@@ -46,7 +49,7 @@ internal static unsafe partial class Nhwc
                     InputTransform(dp6, ic, V + (long)t * ic, (long)tg * ic);
                 }
             });
-            Par.For(0, 36 * nb, j =>
+            Par.For(0, 36 * nb, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (j) =>
             {
                 int xi = j / nb, blk = j % nb;
                 float** ptrs = stackalloc float*[Tile];
@@ -63,7 +66,7 @@ internal static unsafe partial class Nhwc
                 }
             });
             int chunks = (tn + 15) / 16;
-            Par.For(0, chunks * nb, j =>
+            Par.For(0, chunks * nb, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (j) =>
             {
                 int blk = j % nb, t0 = j / nb * 16;
                 float* tmp = stackalloc float[16 * Ob];

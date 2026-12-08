@@ -43,6 +43,9 @@ internal static class CpuKernels
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Pack(ExecPlan plan, Cache? cache)
     {
+        // loop bodies are plans of their own: pack them with (and into the cache of) the outer plan
+        foreach (ExecNode n in plan.Nodes)
+            if (n.P is LoopP { Body: { } body }) Pack(body, cache);
         if (!plan.Nhwc) return;
         CValue[] V = plan.Values;
         foreach (ExecNode n in plan.Nodes)

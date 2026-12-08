@@ -10,6 +10,7 @@ namespace Sdcb.SimdOnnx.Kernels;
 internal static unsafe class SseKernels
 {
     /// <summary>Row-wise LayerNorm over the last axis (c); rows split across threads in groups.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void LayerNorm(ReadOnlySpan<float> x, int rows, int c,
         ReadOnlySpan<float> w, ReadOnlySpan<float> b, Span<float> dst, float eps)
     {
@@ -17,7 +18,7 @@ internal static unsafe class SseKernels
         fixed (float* xp0 = x, wp0 = w, bp0 = b, dp0 = dst)
         {
             float* xp = xp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, tasks, t =>
+            Par.For(0, tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 for (int r = t * per, re = Math.Min(rows, r + per); r < re; r++)
                     LayerNormRow(xp + (long)r * c, dp + (long)r * c, c, wp, bp, eps);

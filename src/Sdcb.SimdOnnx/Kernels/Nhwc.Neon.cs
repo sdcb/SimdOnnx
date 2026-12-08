@@ -293,6 +293,7 @@ internal static unsafe partial class Nhwc
     /// crosses a padded / reflected border are gathered into a thread-local buffer, constant-pad
     /// rows read <see cref="DenseArgs.PadVec"/>.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void DenseRowNeon(in DenseArgs a, int y, int blk, float* orow, float* arow)
     {
         int kh = a.Kh, kw = a.Kw, ic = a.Ic, ow = a.Ow, oc = a.Oc, run = kw * ic;

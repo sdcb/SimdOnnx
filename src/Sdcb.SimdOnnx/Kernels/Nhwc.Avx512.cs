@@ -125,7 +125,7 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary>Epilogue of one tile: part ([Tile5][32]) → rows × (lanes0 + lanes1) outputs, + residual, act.</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplCompat.AggressiveOptimization)]
     internal static void Epilogue512(float* part, int rows, int nblk, float* outp, float* addp, int oc,
         int lanes0, int lanes1, ActivationKind act)
     {
@@ -151,6 +151,7 @@ internal static unsafe partial class Nhwc
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Dense512(ReadOnlySpan<float> src, int iw, int ic, Span<float> dst,
         int oh, int ow, int oc, int kh, int kw, int[] rm, int[] cm, float[] padVec,
         NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
@@ -162,7 +163,7 @@ internal static unsafe partial class Nhwc
         {
             var a = new DenseArgs(sp0, wp0, bp0, pv0, rm0, cm0, iw, ic, ow, oc, kh, kw, nb, act, true);
             float* dp = dp0, ap = ap0;
-            For(oh * np, (long)oh * ow * oc * taps * ic / 64, t =>
+            For(oh * np, (long)oh * ow * oc * taps * ic / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int y = t / np, blk = t % np * 2;
                 long o = (long)y * ow * oc;
@@ -174,6 +175,7 @@ internal static unsafe partial class Nhwc
     /// <summary>All oc blocks of direct-conv output row <paramref name="y"/> (the row-level entry of
     /// the fused paths: conv+pool bands, UpHead skip recompute). AVX-512 tier: block pairs through
     /// <see cref="Dense512Row"/> (needs a padVec of ic*kw + 16 floats); else <see cref="DenseRow"/>.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void ConvRow(in DenseArgs a, int y, float* orow, float* arow)
     {
         if (UseAvx512)
@@ -184,6 +186,7 @@ internal static unsafe partial class Nhwc
 
     /// <summary>Output row <paramref name="y"/>, oc blocks blk and blk+1 (if present) of a direct conv
     /// into <paramref name="orow"/> (the row's first pixel; addend row likewise).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Dense512Row(in DenseArgs a, int y, int blk, float* orow, float* arow)
     {
         int kh = a.Kh, kw = a.Kw, taps = kh * kw, ic = a.Ic, ow = a.Ow, oc = a.Oc, nblk = Math.Min(2, a.Nb - blk);
@@ -238,6 +241,7 @@ internal static unsafe partial class Nhwc
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Gemm512(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
         NhwcConvPlan kp, ActivationKind act)
     {
@@ -247,7 +251,7 @@ internal static unsafe partial class Nhwc
         fixed (float* ap0 = a, dp0 = dst, wp0 = kp.W, bp0 = kp.Bias)
         {
             float* ap = ap0, dp = dp0, wp = wp0, bp = bp0;
-            For(groups * np, (long)m * n * k / 64, t =>
+            For(groups * np, (long)m * n * k / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int g = t / np, blk = t % np * 2, nblk = Math.Min(2, nb - blk);
                 float** ptrs = stackalloc float*[Tile5];
@@ -290,10 +294,11 @@ internal static unsafe partial class Nhwc
 
     /// <summary>MaxPool, one output pixel per step: max over the valid taps in registers, one store
     /// (the generic path copies the first tap and read-modify-writes the output per tap).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void MaxPool512(float* sp, int iw, int c, float* dp, int oh, int ow, int kh, int kw,
         int[] rm, int[] cm, bool relu)
     {
-        For(oh, (long)oh * ow * c * kh * kw, y =>
+        For(oh, (long)oh * ow * c * kh * kw, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
         {
             float** taps = stackalloc float*[kh * kw];
             for (int x = 0; x < ow; x++)

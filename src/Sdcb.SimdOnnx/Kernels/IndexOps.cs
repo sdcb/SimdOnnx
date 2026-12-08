@@ -55,6 +55,7 @@ internal static unsafe class IndexOps
     /// first, ties by the lower index (onnxruntime's order). Written as float32 into <paramref name="dst"/>
     /// (shape: x with the axis cut to k).
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void TopK(ReadOnlySpan<float> x, int[] shape, int axis, int k, bool largest, Span<float> dst)
     {
         long outer = Prod(shape, 0, axis), inner = Prod(shape, axis + 1, shape.Length);
@@ -64,6 +65,7 @@ internal static unsafe class IndexOps
         fixed (float* xp = x, dp = dst)
         {
             float* xs = xp, ds = dp;
+            [MethodImpl(MethodImplCompat.AggressiveOptimization)]
             void Row(long r)
             {
                 long o = r / inner, i = r % inner;
@@ -119,6 +121,7 @@ internal static unsafe class IndexOps
     // ---------------- Gather family ----------------
 
     /// <summary>GatherElements (and TopK's values): out[i] = data[i with axis := indices[i]].</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void GatherElements(ReadOnlySpan<float> data, int[] dShape, ReadOnlySpan<float> ind, int[] iShape, int axis, Span<float> dst)
     {
         int r = iShape.Length;
@@ -141,6 +144,7 @@ internal static unsafe class IndexOps
     }
 
     /// <summary>ScatterElements (reduction none): out = data, then out[i with axis := indices[i]] = updates[i].</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void ScatterElements(ReadOnlySpan<float> data, int[] dShape, ReadOnlySpan<float> ind, int[] iShape,
         ReadOnlySpan<float> upd, int axis, Span<float> dst)
     {
@@ -165,6 +169,7 @@ internal static unsafe class IndexOps
     }
 
     /// <summary>Gather along <paramref name="axis"/>: out[o, j.., i] = data[o, indices[j..], i].</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Gather(ReadOnlySpan<float> data, int[] dShape, ReadOnlySpan<float> ind, int axis, Span<float> dst)
     {
         long outer = Prod(dShape, 0, axis), inner = Prod(dShape, axis + 1, dShape.Length), len = dShape[axis];
@@ -173,6 +178,7 @@ internal static unsafe class IndexOps
         fixed (float* dp = data, ip = ind, op = dst)
         {
             float* dps = dp, ips = ip, ops = op;
+            [MethodImpl(MethodImplCompat.AggressiveOptimization)]
             void Run(long t)
             {
                 long o = t / ni, j = t % ni;
@@ -188,6 +194,7 @@ internal static unsafe class IndexOps
     /// GatherND: each index tuple (last dim m of <paramref name="iShape"/>) addresses data dims b .. b+m-1 within
     /// its batch (the first <paramref name="batchDims"/> dims, shared by data and indices); out = the slices.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void GatherND(ReadOnlySpan<float> data, int[] dShape, ReadOnlySpan<float> ind, int[] iShape, int batchDims, Span<float> dst)
     {
         int m = iShape[^1], b = batchDims;
@@ -201,6 +208,7 @@ internal static unsafe class IndexOps
         fixed (float* dp = data, ip = ind, op = dst)
         {
             float* dps = dp, ips = ip, ops = op;
+            [MethodImpl(MethodImplCompat.AggressiveOptimization)]
             void Run(long t)
             {
                 long off = t / perBatch * batchStride;
@@ -213,6 +221,7 @@ internal static unsafe class IndexOps
     }
 
     /// <summary>ScatterND (reduction none): out = data with the slices the index tuples address replaced by updates.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void ScatterND(ReadOnlySpan<float> data, int[] dShape, ReadOnlySpan<float> ind, int[] iShape,
         ReadOnlySpan<float> upd, Span<float> dst)
     {
@@ -234,6 +243,7 @@ internal static unsafe class IndexOps
     // ---------------- ArgMax / ArgMin, OneHot ----------------
 
     /// <summary>Index of the max (min) along <paramref name="axis"/>; the first one on ties unless <paramref name="selectLast"/>.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Arg(ReadOnlySpan<float> x, int[] shape, int axis, bool max, bool selectLast, Span<float> dst)
     {
         long outer = Prod(shape, 0, axis), inner = Prod(shape, axis + 1, shape.Length);
@@ -255,6 +265,7 @@ internal static unsafe class IndexOps
     }
 
     /// <summary>OneHot: out[o, d, i] = wrap(indices[o, i]) == d ? on : off (an index outside [-depth, depth) matches nothing).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void OneHot(ReadOnlySpan<float> ind, int[] outShape, int axis, int depth, float off, float on, Span<float> dst)
     {
         long outer = Prod(outShape, 0, axis), inner = Prod(outShape, axis + 1, outShape.Length);

@@ -18,6 +18,7 @@ internal static partial class GraphCompiler
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static ExecPlan Compile(OnnxModel model, ReadOnlySpan<int> inputShape, CompileOptions opt)
     {
+        Kernels.KernelStatics.EnsureInitialized();   // constant folding and packing may run kernels
         var c = new Compiler(model);
         return c.Run(inputShape, opt);
     }

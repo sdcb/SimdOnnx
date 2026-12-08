@@ -47,7 +47,7 @@ internal static unsafe partial class Nhwc
         int threads = Par.Threads;
         if (work < 32768 || n == 1 || threads == 1) { for (int i = 0; i < n; i++) body(i); return; }
         int shards = Math.Min(threads, n);
-        Par.For(0, shards, w =>
+        Par.For(0, shards, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (w) =>
         {
             for (int i = (int)((long)n * w / shards), e = (int)((long)n * (w + 1) / shards); i < e; i++) body(i);
         });
@@ -69,6 +69,7 @@ internal static unsafe partial class Nhwc
         return m;
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void FillMap(int[] m, int outLen, int k, int stride, int pad, int inLen, PadMode mode, int dil = 1)
     {
         for (int o = 0; o < outLen; o++)
@@ -140,6 +141,7 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary>dst[M,N] = act(a[M,K]·B + bias) through the 6x16 conv micro-kernel.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Gemm(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
         NhwcConvPlan kp, ActivationKind act)
     {
@@ -152,7 +154,7 @@ internal static unsafe partial class Nhwc
         fixed (float* ap0 = a, dp0 = dst, wp0 = kp.W, bp0 = kp.Bias)
         {
             float* ap = ap0, dp = dp0, wp = wp0, bp = bp0;
-            For(groups * nb, (long)m * n * k / 64, t =>
+            For(groups * nb, (long)m * n * k / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int g = t / nb, blk = t % nb;
                 float** ptrs = stackalloc float*[Tile];
@@ -172,6 +174,7 @@ internal static unsafe partial class Nhwc
 
     // ======================== conv ========================
     /// <summary>NHWC conv over <paramref name="batch"/> contiguous images ([batch, ih, iw, ic] → [batch, oh, ow, oc]).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Conv(ReadOnlySpan<float> src, int ih, int iw, int ic,
         Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add, int batch = 1)
     {
@@ -241,6 +244,7 @@ internal static unsafe partial class Nhwc
         return v;
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Dense(ReadOnlySpan<float> src, int ih, int iw, int ic, Span<float> dst,
         int oh, int ow, int oc, int kh, int kw, int[] rm, int[] cm, float[] padVec,
         NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, int batch = 1)
@@ -253,7 +257,7 @@ internal static unsafe partial class Nhwc
         {
             var a = new DenseArgs(sp0, wp0, bp0, pv0, rm0, cm0, iw, ic, ow, oc, kh, kw, nb, act, avx);
             float* dp = dp0, ap = ap0;
-            For(batch * perImg, batch * outImg * taps * ic / 64, t =>
+            For(batch * perImg, batch * outImg * taps * ic / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int b = t / perImg, r = t - b * perImg, y = r / nb, blk = r % nb;
                 long o = b * outImg + (long)y * ow * oc;
@@ -277,6 +281,7 @@ internal static unsafe partial class Nhwc
 
     /// <summary>Output row <paramref name="y"/>, oc block <paramref name="blk"/> of a direct conv
     /// into <paramref name="orow"/> (the row's first pixel; addend row likewise).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void DenseRow(in DenseArgs a, int y, int blk, float* orow, float* arow)
     {
         if (UseNeon)
@@ -338,6 +343,7 @@ internal static unsafe partial class Nhwc
 
     /// <summary>6 × 16 tile: <see cref="TileAvxK"/> into a scratch tile, then the
     /// residual / activation epilogue (<see cref="Store16"/>) per row.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void TileAvx(float** ptrs, int rows, int taps, int ic, float* wb, float* bb,
         float* outp, float* addp, int oc, int lanes, ActivationKind act)
     {
@@ -411,6 +417,7 @@ internal static unsafe partial class Nhwc
         Avx.MaskStore(o, mask.AsSingle(), Act8(a, act));
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void TileVec(float** ptrs, int rows, int taps, int ic, float* wb, float* bb,
         float* outp, float* addp, int oc, int lanes, ActivationKind act)
     {
@@ -507,6 +514,7 @@ internal static unsafe partial class Nhwc
 
     [ThreadStatic] private static float[]? t_padRow;
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Depthwise(ReadOnlySpan<float> src, int ih, int iw, int c, Span<float> dst,
         int oh, int ow, int kh, int kw, int sw, int[] rm, int[] cm, float[] padVec, float padValue,
         NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, int batch = 1)
@@ -679,6 +687,7 @@ internal static unsafe partial class Nhwc
     /// so the full-resolution conv output is never stored. Per-element math is the same as
     /// the separate Conv → MaxPool nodes.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ConvPool(ReadOnlySpan<float> src, int ih, int iw, int ic,
         Span<float> dst, int ph, int pw, int oc, ConvP p, NhwcConvPlan kp)
     {
@@ -698,7 +707,7 @@ internal static unsafe partial class Nhwc
             var da = new DenseArgs(sp, wp, bp, pv, rmp, cmp, iw, ic, ow, oc, kh, kw, kp.Blocks, p.Act, UseAvx);
             var wa = wino ? new WinoArgs(sp, up, bp, pv, ih, iw, ic, oh, ow, oc, kp.Blocks, p) : default;
             float* dp = dp0;
-            For(tasks, (long)oh * ow * oc * kh * kw * ic / 64, t =>
+            For(tasks, (long)oh * ow * oc * kh * kw * ic / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int y0 = t * band, rows = Math.Min(band, oh - y0);
                 float[] buf = BandBuf((long)band * ow * oc);
@@ -717,6 +726,7 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary>2x2/2 max over conv row pairs of a band; same op order as <see cref="MaxPool"/>.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void PoolBand(float* sb, int prows, int ow, int c, float* drow, int pw, bool relu)
     {
         int VL = Vector<float>.Count;
@@ -743,6 +753,7 @@ internal static unsafe partial class Nhwc
     }
 
     // ======================== maxpool ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void MaxPool(ReadOnlySpan<float> src, int ih, int iw, int c,
         Span<float> dst, int oh, int ow, PoolP p)
     {
@@ -755,7 +766,7 @@ internal static unsafe partial class Nhwc
         {
             float* sp = sp0, dp = dp0;
             if (UseAvx512 && c % 16 == 0) { MaxPool512(sp, iw, c, dp, oh, ow, kh, kw, rm, cm, relu); return; }
-            For(oh, (long)oh * ow * c * kh * kw, y =>
+            For(oh, (long)oh * ow * c * kh * kw, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 for (int x = 0; x < ow; x++)
                 {
@@ -788,6 +799,7 @@ internal static unsafe partial class Nhwc
     // ======================== bilinear resize (half-pixel) ========================
     /// <summary>Source taps per output index; <paramref name="alignCorners"/>: <paramref name="scale"/> is
     /// the source step (in − 1) / (out − 1) and src = o · step, else half-pixel src = (o + ½) / scale − ½.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void ResizeAxis(int outLen, int inLen, float scale, int[] i0, int[] i1, float[] wt, bool alignCorners = false)
     {
         for (int o = 0; o < outLen; o++)
@@ -833,6 +845,7 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary>NHWC bilinear resize; optional same-shape addend (out = [relu](resize) + [relu](add)).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ResizeBilinear(ReadOnlySpan<float> src, int ih, int iw, int c,
         Span<float> dst, int oh, int ow, float sy, float sx, ActivationKind act,
         ReadOnlySpan<float> add = default, bool addRelu = false, bool alignCorners = false)
@@ -847,7 +860,7 @@ internal static unsafe partial class Nhwc
         fixed (float* sp0 = src, dp0 = dst, ap0 = add)
         {
             float* sp = sp0, dp = dp0, ap = ap0;
-            For(oh, (long)oh * ow * c, y =>
+            For(oh, (long)oh * ow * c, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 float* r0 = sp + (long)y0[y] * iw * c, r1 = sp + (long)y1[y] * iw * c;
                 var vY = new Vector<float>(wy[y]);
@@ -873,6 +886,7 @@ internal static unsafe partial class Nhwc
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void ActRow(float* p, int n, ActivationKind act, bool avx)
     {
         int i = 0;
@@ -892,6 +906,7 @@ internal static unsafe partial class Nhwc
     }
 
     // ======================== pad (spatial only) ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Pad(ReadOnlySpan<float> src, int ih, int iw, int c,
         Span<float> dst, int oh, int ow, PadP p)
     {
@@ -903,7 +918,7 @@ internal static unsafe partial class Nhwc
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            For(oh, (long)oh * ow * c, y =>
+            For(oh, (long)oh * ow * c, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 int r = rm[y];
                 for (int x = 0; x < ow; x++)

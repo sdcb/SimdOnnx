@@ -59,6 +59,7 @@ internal static unsafe partial class Avx2Kernels
         return Ld(spill);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void StoreRow(float* dp, int oStride,
         int xw, ActivationKind act, F32x8 a0, F32x8 a1, F32x8 a2, F32x8 a3)
     {
@@ -80,6 +81,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== dense conv 3x3 s1 ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Conv3x3S1(ReadOnlySpan<float> src, int ic, int ih, int iw,
         ReadOnlySpan<float> w, ReadOnlySpan<float> bias, Span<float> dst,
         int oc, int oh, int ow, int pt, int pl,
@@ -90,7 +92,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* sp0 = src, wp0 = w, bp0 = bias, dp0 = dst)
         {
             float* sp = sp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, ob * yb, tile =>
+            Par.For(0, ob * yb, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (tile) =>
             {
                 Conv3x3Tile(sp, ic, ih, iw, wp, hasBias ? bp : null, dp, oc, oh, ow,
                     pt, pl, mode, padVal, act, tile / yb * 4, tile % yb * 2);
@@ -98,6 +100,7 @@ internal static unsafe partial class Avx2Kernels
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Conv3x3Tile(float* sp, int ic, int ih, int iw,
         float* wp, float* bp, float* dp,
         int oc, int oh, int ow, int pt, int pl,
@@ -181,6 +184,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== conv 1x1 ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Conv1x1(ReadOnlySpan<float> src, int ic, int hw,
         ReadOnlySpan<float> w, ReadOnlySpan<float> bias, Span<float> dst,
         int oc, ActivationKind act)
@@ -191,7 +195,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* sp0 = src, wp0 = w, bp0 = bias, dp0 = dst)
         {
             float* sp = sp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, ((oc + 3) / 4) * stripes, tile =>
+            Par.For(0, ((oc + 3) / 4) * stripes, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (tile) =>
             {
                 int o0 = tile / stripes * 4;
                 int hw0 = tile % stripes * stride;
@@ -202,6 +206,7 @@ internal static unsafe partial class Avx2Kernels
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Conv1x1Strip(float* sp, int ic,
         float* wp, float* bp, float* dp,
         int o0, int ocLim, int hw0, int hw1, int hw, ActivationKind act)
@@ -251,6 +256,7 @@ internal static unsafe partial class Avx2Kernels
         return V256.Create(ea.GetLower().AsSingle(), eb.GetLower().AsSingle());
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Conv3x3S2(ReadOnlySpan<float> src, int ic, int ih, int iw,
         ReadOnlySpan<float> w, ReadOnlySpan<float> bias, Span<float> dst,
         int oc, int oh, int ow, int pt, int pl,
@@ -261,7 +267,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* sp0 = src, wp0 = w, bp0 = bias, dp0 = dst)
         {
             float* sp = sp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, ob * yb, tile =>
+            Par.For(0, ob * yb, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (tile) =>
             {
                 ConvS2Tile(sp, ic, ih, iw, wp, hasBias ? bp : null, dp, oc, oh, ow,
                     pt, pl, mode, padVal, act, tile / yb * 4, tile % yb * 2);
@@ -269,6 +275,7 @@ internal static unsafe partial class Avx2Kernels
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void ConvS2Tile(float* sp, int ic, int ih, int iw,
         float* wp, float* bp, float* dp,
         int oc, int oh, int ow, int pt, int pl,
@@ -382,6 +389,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== depthwise conv ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Depthwise(ReadOnlySpan<float> src, int ic, int ih, int iw,
         ReadOnlySpan<float> w, ReadOnlySpan<float> bias, Span<float> dst,
         int oh, int ow, int kh, int kw, int pt, int pl,
@@ -391,7 +399,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* sp0 = src, wp0 = w, bp0 = bias, dp0 = dst)
         {
             float* sp = sp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, ic * oh, t =>
+            Par.For(0, ic * oh, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             int c = t / oh, y = t % oh;
             float* sbase = sp + c * ih * iw;
@@ -449,13 +457,14 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== maxpool 2x2 s2 ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void MaxPool2x2(ReadOnlySpan<float> src, int c, int ih, int iw,
         Span<float> dst, int oh, int ow, bool fuseRelu)
     {
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            Par.For(0, c * oh, t =>
+            Par.For(0, c * oh, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             int ch = t / oh, y = t % oh;
             float* sbase = sp + ch * ih * iw;
@@ -499,6 +508,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== GEMM (B row-major [K,N]) ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void GemmKN(ReadOnlySpan<float> a, int M, int K,
         ReadOnlySpan<float> b, int N, ReadOnlySpan<float> bias, Span<float> dst)
     {
@@ -506,7 +516,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* ap0 = a, bp0 = b, cp0 = bias, dp0 = dst)
         {
             float* ap = ap0, bp = bp0, cp = cp0, dp = dp0;
-            Par.For(0, (M + 3) / 4, t =>
+            Par.For(0, (M + 3) / 4, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int m0 = t * 4;
                 GemmTile(ap, m0, Math.Min(4, M - m0), K, bp, N, hasBias ? cp : null, dp);
@@ -514,6 +524,7 @@ internal static unsafe partial class Avx2Kernels
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void GemmTile(float* ap, int m0, int mc, int K,
         float* bp, int N, float* cp, float* dp)
     {
@@ -558,13 +569,14 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== LayerNorm ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void LayerNorm(ReadOnlySpan<float> x, int rows, int c,
         ReadOnlySpan<float> w, ReadOnlySpan<float> b, Span<float> dst, float eps)
     {
         fixed (float* xp0 = x, wp0 = w, bp0 = b, dp0 = dst)
         {
             float* xp = xp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, rows, r =>
+            Par.For(0, rows, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r) =>
         {
             float* xr = xp + r * c;
             float* dr = dp + r * c;
@@ -597,6 +609,7 @@ internal static unsafe partial class Avx2Kernels
 
     // ======================== parallel unary ========================
     // op: 0 relu, 1 sigmoid, 2 gelu, 3 erf
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Unary(ReadOnlySpan<float> src, Span<float> dst, int n, int op)
     {
         int chunks = Math.Clamp(n / 8192, 1, Threads * 4);
@@ -604,7 +617,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            Par.For(0, chunks, t =>
+            Par.For(0, chunks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int i0 = t * stride, i1 = Math.Min(n, i0 + stride);
                 int i = i0;
@@ -638,6 +651,7 @@ internal static unsafe partial class Avx2Kernels
 
     // ======================== parallel binary elementwise ========================
     // op: 0 add, 1 sub, 2 mul, 3 div
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Ew2(ReadOnlySpan<float> a, ReadOnlySpan<float> b,
         Span<float> dst, int n, int op, ActivationKind act = ActivationKind.None)
     {
@@ -646,7 +660,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* ap0 = a, bp0 = b, dp0 = dst)
         {
             float* ap = ap0, bp = bp0, dp = dp0;
-            Par.For(0, chunks, t =>
+            Par.For(0, chunks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int i0 = t * stride, i1 = Math.Min(n, i0 + stride);
                 int i = i0;
@@ -666,6 +680,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // scalar broadcast: dst[i] = src[i] op s  (rev: dst[i] = s op src[i])
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Ew1(ReadOnlySpan<float> src, Span<float> dst,
         int n, float s, int op, bool rev = false, ActivationKind act = ActivationKind.None)
     {
@@ -675,7 +690,7 @@ internal static unsafe partial class Avx2Kernels
         {
             float* ap = ap0, dp = dp0;
             F32x8 vs = V256.Create(s);
-            Par.For(0, chunks, t =>
+            Par.For(0, chunks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int i0 = t * stride, i1 = Math.Min(n, i0 + stride);
                 int i = i0;
@@ -696,6 +711,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // broadcast over a contiguous inner block: b[bo] constant per outer row
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void EwInner(ReadOnlySpan<float> a, ReadOnlySpan<float> b,
         int[] bStr, int[] outShape, int[] outStr, int rank, int inner,
         Span<float> dst, int n, int op, ActivationKind act = ActivationKind.None)
@@ -704,7 +720,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* ap0 = a, bp0 = b, dp0 = dst)
         {
             float* ap = ap0, bp = bp0, dp = dp0;
-            Par.For(0, outer, e =>
+            Par.For(0, outer, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (e) =>
             {
                 int rem = e, bo = 0;
                 for (int d = 0; d < rank - 1; d++)
@@ -750,6 +766,7 @@ internal static unsafe partial class Avx2Kernels
     };
 
     // ======================== bilinear resize (half-pixel) ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Bilinear(ReadOnlySpan<float> src, int c, int ih, int iw,
         Span<float> dst, int oh, int ow,
         int[] y0, int[] y1, float[] wy, int[] x0, int[] x1, float[] wx,
@@ -762,7 +779,7 @@ internal static unsafe partial class Avx2Kernels
             float* sp = sp0, dp = dp0;
             int* y0a = y0p, y1a = y1p, x0a = x0p, x1a = x1p;
             float* wya = wyp, wxa = wxp;
-            Par.For(0, c * oh, t =>
+            Par.For(0, c * oh, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int ch = t / oh, y = t % oh;
                 float* r0 = sp + (ch * ih + y0a[y]) * iw;
@@ -799,6 +816,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== tiled transpose [a,b] -> [b,a] ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Transpose2D(ReadOnlySpan<float> src, int a, int b,
         Span<float> dst, int copies = 1, int srcStride = 0, int dstStride = 0)
     {
@@ -808,7 +826,7 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            Par.For(0, copies * ya, t =>
+            Par.For(0, copies * ya, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int o = t / ya, ty = t % ya;
                 float* sb = sp + o * srcStride, db = dp + o * dstStride;
@@ -857,6 +875,7 @@ internal static unsafe partial class Avx2Kernels
     }
 
     // ======================== pad ========================
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Pad4(ReadOnlySpan<float> src, int nc, int ih, int iw,
         Span<float> dst, int oh, int ow, int[] mapY, int[] mapX, float padVal)
     {
@@ -871,7 +890,7 @@ internal static unsafe partial class Avx2Kernels
         {
             float* sp = sp0, dp = dp0;
             int* mya = myp, mxa = mxp;
-            Par.For(0, nc * oh, t =>
+            Par.For(0, nc * oh, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int ch = t / oh, y = t % oh;
                 float* dr = dp + (ch * oh + y) * ow;

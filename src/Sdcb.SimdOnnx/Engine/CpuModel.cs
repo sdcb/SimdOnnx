@@ -39,6 +39,7 @@ internal sealed class CpuModel
         _capacity = Math.Max(1, capacity);
         _packs = packs ?? new CpuKernels.Cache();
         Root = this;
+        Kernels.PreJit.Start();   // once per process, in the background
     }
 
     /// <summary>The model.</summary>
@@ -192,8 +193,8 @@ internal sealed unsafe class CpuSession : IDisposable
         ExecPlan? plan = m?.Plan(inputShape);   // compiled first: one arena size covers input and plan
         _shape = inputShape.ToArray();
         _volume = checked((int)volume);
-        _bound = [];
         long need = Math.Max(Math.Max(plan?.ArenaFloats ?? 0, volume) * sizeof(float), 64);
+        Unbind();
         if (need > _arenaBytes) Grow(need);
         if (m is not null) Bind(m);
     }
@@ -258,6 +259,13 @@ internal sealed unsafe class CpuSession : IDisposable
         _arena = next;
         _arenaBytes = bytes;
         GC.AddMemoryPressure(bytes);
+        Unbind();
+    }
+
+    // dropped sessions own their loop bodies' arenas: free those now rather than at finalization
+    private void Unbind()
+    {
+        foreach (var (_, s) in _bound) s.Dispose();
         _bound = [];
     }
 
@@ -270,7 +278,7 @@ internal sealed unsafe class CpuSession : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _bound = [];
+        Unbind();
         if (_arena != 0)
         {
             NativeMemory.Free((void*)_arena);

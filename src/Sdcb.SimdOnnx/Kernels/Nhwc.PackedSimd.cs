@@ -114,6 +114,7 @@ internal static unsafe partial class Nhwc
 
     /// <summary><see cref="DenseRow"/> on PackedSimd: kh taps over NHWC kernel-row runs (kw·ic contiguous
     /// floats, see <see cref="DenseRowNeon"/>); border-crossing runs are gathered, constant-pad rows read PadVec.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void DenseRowPk(in DenseArgs a, int y, int blk, float* orow, float* arow)
     {
         int kh = a.Kh, kw = a.Kw, ic = a.Ic, ow = a.Ow, oc = a.Oc, run = kw * ic;
@@ -156,6 +157,7 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary><see cref="Gemm"/> on PackedSimd: <see cref="PkTile"/>-row tiles, 12 per task sharing one weight panel walk.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void GemmPk(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n, NhwcConvPlan kp, ActivationKind act)
     {
         const int G = 12;
@@ -163,7 +165,7 @@ internal static unsafe partial class Nhwc
         fixed (float* ap0 = a, dp0 = dst, wp0 = kp.W, bp0 = kp.Bias)
         {
             float* ap = ap0, dp = dp0, wp = wp0, bp = bp0;
-            For(groups * nb, (long)m * n * k / 64, t =>
+            For(groups * nb, (long)m * n * k / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int g = t / nb, blk = t % nb;
                 float** ptrs = stackalloc float*[PkTile];

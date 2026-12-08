@@ -82,13 +82,14 @@ internal static unsafe class Act
 
     public static void ApplyErf(float* s, float* d, long n) => Split<Erf>(s, d, n);
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Split<T>(float* s, float* d, long n, T op = default) where T : struct, IAct
     {
         int k = n < ParallelMin ? 1 : (int)Math.Min(Par.Threads, Math.Max(1, n / (ParallelMin / 2)));
         if (k == 1) { Run(s, d, n, op); return; }
         nint ps = (nint)s, pd = (nint)d;
         long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
-        Par.For(0, k, t =>
+        Par.For(0, k, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);
             if (len > 0) Run((float*)ps + i0, (float*)pd + i0, len, op);

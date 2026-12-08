@@ -40,6 +40,7 @@ internal static unsafe partial class Nhwc
         Avx.Store(o + off, Act8(acc, act));
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Dw2x32(float** pa, float** pb, int taps, int c, int ch, float* w, float* b, float* o, float* ad, bool second, ActivationKind act)
     {
         F32x8 a0 = Avx.LoadVector256(b + ch), a1 = Avx.LoadVector256(b + ch + 8);
@@ -68,6 +69,7 @@ internal static unsafe partial class Nhwc
         DwStore8(o, ad, ch + 16, b2, act); DwStore8(o, ad, ch + 24, b3, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Dw4x8(float** p, int taps, int c, int ch, float* w, float* b, float* o, float* ad, int np, ActivationKind act)
     {
         F32x8 a0 = Avx.LoadVector256(b + ch), a1 = a0, a2 = a0, a3 = a0;
@@ -103,6 +105,7 @@ internal static unsafe partial class Nhwc
         for (; ch < c; ch += 8) Run4x8(rows, kh, kw, c, ps, ch, w, b, o, ad, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Run2x32(float** rows, long off, int kh, int kw, int c, int ps, int ch, float* w, float* b, float* o, float* ad, ActivationKind act)
     {
         F32x8 a0 = Avx.LoadVector256(b + ch), a1 = Avx.LoadVector256(b + ch + 8);
@@ -134,6 +137,7 @@ internal static unsafe partial class Nhwc
         DwStore8(o, ad, ch + 16, b2, act); DwStore8(o, ad, ch + 24, b3, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Run4x8(float** rows, int kh, int kw, int c, int ps, int ch, float* w, float* b, float* o, float* ad, ActivationKind act)
     {
         F32x8 a0 = Avx.LoadVector256(b + ch), a1 = a0, a2 = a0, a3 = a0;
@@ -168,6 +172,7 @@ internal static unsafe partial class Nhwc
         for (; ch < c; ch += 4) Run4x4(rows, kh, kw, c, ps, ch, w, b, o, ad, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Run2x16(float** rows, long off, int kh, int kw, int c, int ps, int ch, float* w, float* b, float* o, float* ad, ActivationKind act)
     {
         V4 a0 = AdvSimd.LoadVector128(b + ch), a1 = AdvSimd.LoadVector128(b + ch + 4);
@@ -199,6 +204,7 @@ internal static unsafe partial class Nhwc
         DwStore4(o, ad, ch + 8, b2, act); DwStore4(o, ad, ch + 12, b3, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Run4x4(float** rows, int kh, int kw, int c, int ps, int ch, float* w, float* b, float* o, float* ad, ActivationKind act)
     {
         V4 a0 = AdvSimd.LoadVector128(b + ch), a1 = a0, a2 = a0, a3 = a0;
@@ -242,6 +248,7 @@ internal static unsafe partial class Nhwc
         AdvSimd.Store(o + off, Act4(acc, act));
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Dw2x16(float** pa, float** pb, int taps, int c, int ch, float* w, float* b, float* o, float* ad, bool second, ActivationKind act)
     {
         V4 a0 = AdvSimd.LoadVector128(b + ch), a1 = AdvSimd.LoadVector128(b + ch + 4);
@@ -270,6 +277,7 @@ internal static unsafe partial class Nhwc
         DwStore4(o, ad, ch + 8, b2, act); DwStore4(o, ad, ch + 12, b3, act);
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Dw4x4(float** p, int taps, int c, int ch, float* w, float* b, float* o, float* ad, int np, ActivationKind act)
     {
         V4 a0 = AdvSimd.LoadVector128(b + ch), a1 = a0, a2 = a0, a3 = a0;

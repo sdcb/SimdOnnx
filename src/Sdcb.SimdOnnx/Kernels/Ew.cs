@@ -164,39 +164,42 @@ internal static unsafe class Ew
     private static int Chunks(long work) =>
         work < ParallelMin ? 1 : (int)Math.Min(Par.Threads, Math.Max(1, work / (ParallelMin / 2)));
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Split<T>(float* a, float* b, float* d, long n, bool relu) where T : struct, IOp
     {
         int k = Chunks(n);
         if (k == 1) { Run<T>(a, b, d, n, relu); return; }
         nint pa = (nint)a, pb = (nint)b, pd = (nint)d;
         long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
-        Par.For(0, k, t =>
+        Par.For(0, k, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);
             if (len > 0) Run<T>((float*)pa + i0, (float*)pb + i0, (float*)pd + i0, len, relu);
         });
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void SplitS<T>(float* a, float s, float* d, long n, bool relu) where T : struct, IOp
     {
         int k = Chunks(n);
         if (k == 1) { RunS<T>(a, s, d, n, relu); return; }
         nint pa = (nint)a, pd = (nint)d;
         long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
-        Par.For(0, k, t =>
+        Par.For(0, k, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);
             if (len > 0) RunS<T>((float*)pa + i0, s, (float*)pd + i0, len, relu);
         });
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void SplitC<T>(float* full, float* vec, float* d, long rows, int c, bool relu) where T : struct, IOp
     {
         int k = Chunks(rows * c);
         if (k == 1) { RunC<T>(full, vec, d, rows, c, relu); return; }
         nint pf = (nint)full, pv = (nint)vec, pd = (nint)d;
         long step = (rows + k - 1) / k;
-        Par.For(0, k, t =>
+        Par.For(0, k, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             long r0 = t * step, len = Math.Min(rows - r0, step);
             if (len > 0) RunC<T>((float*)pf + r0 * c, (float*)pv, (float*)pd + r0 * c, len, c, relu);

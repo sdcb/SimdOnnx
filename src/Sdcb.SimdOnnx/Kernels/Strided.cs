@@ -13,6 +13,7 @@ namespace Sdcb.SimdOnnx.Kernels;
 internal static unsafe class Strided
 {
     /// <summary>dst[i] = src[off + Σ idx_d · str_d] over <paramref name="shape"/> (row-major dst).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Gather(float* src, long off, long[] str, int[] shape, float* dst)
     {
         Coalesce(shape, [str], out int[] dims, out long[][] strides);
@@ -34,7 +35,7 @@ internal static unsafe class Strided
             long[] os = Head(s, 2);
             int tile = 16, tiles = (rows + tile - 1) / tile;
             long work = outer * tiles;
-            ForChunks(work, total, (w0, w1) =>
+            ForChunks(work, total, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (w0, w1) =>
             {
                 for (long w = w0; w < w1; w++)
                 {
@@ -54,7 +55,7 @@ internal static unsafe class Strided
         long nrows = total / inner;
         int[] odims = Head(dims, 1);
         long[] ostr = Head(s, 1);
-        ForChunks(nrows, total, (r0, r1) =>
+        ForChunks(nrows, total, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r0, r1) =>
         {
             for (long r = r0; r < r1; r++)
             {
@@ -66,6 +67,7 @@ internal static unsafe class Strided
     }
 
     /// <summary>d[i] = a[Σ idx·aStr] op b[Σ idx·bStr] over <paramref name="shape"/> (row-major d), then relu.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Binary(float* a, long[] aStr, float* b, long[] bStr, int[] shape, float* d, EwOp op, bool relu)
     {
         Coalesce(shape, [aStr, bStr], out int[] dims, out long[][] strides);
@@ -78,7 +80,7 @@ internal static unsafe class Strided
         long nrows = total / inner;
         int[] odims = Head(dims, 1);
         long[] oa = Head(sa, 1), ob = Head(sb, 1);
-        ForChunks(nrows, total, (r0, r1) =>
+        ForChunks(nrows, total, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r0, r1) =>
         {
             for (long r = r0; r < r1; r++)
             {
@@ -108,6 +110,7 @@ internal static unsafe class Strided
     /// broadcast: coalesced dims, outer rows over the threads, the op picked once per row. The comparison and
     /// select ops run on mask-sized tensors in detection heads ([N, 300, 200, 200] in PP-DocLayoutV3).
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void BinaryAny(float* a, long[] aStr, float* b, long[] bStr, int[] shape, float* d, EwOp op, ActivationKind act)
     {
         Coalesce(shape, [aStr, bStr], out int[] dims, out long[][] strides);
@@ -120,13 +123,14 @@ internal static unsafe class Strided
         long nrows = total / inner;
         int[] odims = Head(dims, 1);
         long[] oa = Head(sa, 1), ob = Head(sb, 1);
-        ForChunks(nrows, total, (r0, r1) =>
+        ForChunks(nrows, total, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r0, r1) =>
         {
             for (long r = r0; r < r1; r++)
                 Row(a + Offset(r, odims, oa), ia, b + Offset(r, odims, ob), ib, d + r * inner, inner, op, act);
         });
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void Row(float* a, long ia, float* b, long ib, float* d, int n, EwOp op, ActivationKind act)
     {
         if (act == ActivationKind.None)
@@ -208,6 +212,7 @@ internal static unsafe class Strided
     private static void Fill(float* d, int n, float v) => new Span<float>(d, n).Fill(v);
 
     /// <summary>d = c != 0 ? x : y over any broadcast (coalesced, rows over the threads).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Where(float* c, long[] cStr, float* x, long[] xStr, float* y, long[] yStr, int[] shape, float* d)
     {
         Coalesce(shape, [cStr, xStr, yStr], out int[] dims, out long[][] strides);
@@ -220,7 +225,7 @@ internal static unsafe class Strided
         long nrows = total / inner;
         int[] odims = Head(dims, 1);
         long[] oc = Head(sc, 1), ox = Head(sx, 1), oy = Head(sy, 1);
-        ForChunks(nrows, total, (r0, r1) =>
+        ForChunks(nrows, total, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r0, r1) =>
         {
             for (long r = r0; r < r1; r++)
             {
@@ -251,9 +256,10 @@ internal static unsafe class Strided
     }
 
     /// <summary>The scalar elementwise math kinds (Trunc, Not, Bool, ...) in chunks over the threads.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Unary(float* s, float* d, long n, UnaryKind k, float arg)
     {
-        ForChunks(n, n, (i0, i1) =>
+        ForChunks(n, n, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (i0, i1) =>
         {
             switch (k)
             {

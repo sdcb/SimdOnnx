@@ -23,12 +23,13 @@ internal static unsafe partial class FusedKernels
     /// interleaved per-pixel FMA chains (one chain per pixel was FMA-latency bound). Each pixel keeps
     /// its bias-initialized, channel-ascending chain, so outputs match the AVX2 path bit for bit.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void UpHead512(float* sp, int iw, int c, float* kpp, bool skipConv, DenseArgs ca, float* dp, int oh, int ow,
         int[] y0, int[] y1, int[] x0, int[] x1, float[] wy, float[] wx, bool relu, bool skipRelu,
         float* wp, float* bp, int oc, ActivationKind act)
     {
         bool v512 = c % 16 == 0;
-        For(oh, (long)oh * ow * c * (oc + 4), y =>
+        For(oh, (long)oh * ow * c * (oc + 4), [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
         {
             float* s = stackalloc float[4 * c + 8];
             float* acc = stackalloc float[4 * 8];

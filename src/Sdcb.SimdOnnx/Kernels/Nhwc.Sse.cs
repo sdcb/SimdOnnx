@@ -378,6 +378,7 @@ internal static unsafe partial class Nhwc
     /// with 48-pixel strips (8 × 6-row tiles) sharing one weight-panel walk in L2 and one callee-saved
     /// XMM prologue per strip.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Conv1x1Sse(ReadOnlySpan<float> src, int m, int ic, Span<float> dst, int oc,
         NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
     {
@@ -389,7 +390,7 @@ internal static unsafe partial class Nhwc
         {
             float* sp = sp0, dp = dp0, ap = hasAdd ? ap0 : null, wp = wp0, bp = bp0;
             bool direct = sp != dp;
-            For(groups * nb, (long)m * oc * ic / 64, t =>
+            For(groups * nb, (long)m * oc * ic / 64, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int g = t / nb, blk = t % nb;
                 float* wb = wp + (long)blk * ic * Ob, bb = bp + blk * Ob;
@@ -436,6 +437,7 @@ internal static unsafe partial class Nhwc
     }
 
     /// <summary><see cref="DenseRow"/> on x64 SSE: kh taps over NHWC kernel-row runs (kw·ic contiguous floats).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void DenseRowSse(in DenseArgs a, int y, int blk, float* orow, float* arow)
     {
         int kh = a.Kh, kw = a.Kw, ic = a.Ic, ow = a.Ow, oc = a.Oc, run = kw * ic;

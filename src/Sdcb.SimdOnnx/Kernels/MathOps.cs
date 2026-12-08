@@ -15,13 +15,14 @@ internal static unsafe class MathOps
     private const long ParallelMin = 1 << 15;
 
     /// <summary>d = f(s) elementwise (s and d may alias).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Unary(float* s, float* d, long n, UnaryKind kind, float arg)
     {
         int k = n < ParallelMin ? 1 : (int)Math.Min(Par.Threads, Math.Max(1, n / (ParallelMin / 2)));
         if (k == 1) { UnaryRun(s, d, n, kind, arg); return; }
         nint ps = (nint)s, pd = (nint)d;
         long step = ((n + k - 1) / k + 15) & ~15L;   // ceil: every element lands in a chunk
-        Par.For(0, k, t =>
+        Par.For(0, k, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             long i0 = t * step, len = Math.Min(n - i0, step);
             if (len > 0) UnaryRun((float*)ps + i0, (float*)pd + i0, len, kind, arg);
@@ -88,6 +89,7 @@ internal static unsafe class MathOps
     /// <summary>
     /// Reduce the middle axis of a row-major [outer, r, inner] block into [outer, inner].
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Reduce(float* s, float* d, long outer, long r, long inner, ReduceKind kind)
     {
         long work = outer * r * inner;
@@ -99,7 +101,7 @@ internal static unsafe class MathOps
             if (k <= 1) { for (long o = 0; o < outer; o++) d[o] = Row(s + o * r, r, kind); return; }
             nint ps = (nint)s, pd = (nint)d;
             long step = (outer + k - 1) / k;
-            Par.For(0, k, t =>
+            Par.For(0, k, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 long o0 = t * step, o1 = Math.Min(outer, o0 + step);
                 for (long o = o0; o < o1; o++) ((float*)pd)[o] = Row((float*)ps + o * r, r, kind);
@@ -115,7 +117,7 @@ internal static unsafe class MathOps
         long chunk = Math.Max(256, (inner + threads - 1) / threads);
         long ic = (inner + chunk - 1) / chunk;
         nint ps2 = (nint)s, pd2 = (nint)d;
-        Par.For(0, checked((int)(outer * ic)), t =>
+        Par.For(0, checked((int)(outer * ic)), [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
         {
             long o = t / ic, c0 = t % ic * chunk, len = Math.Min(inner - c0, chunk);
             Cols((float*)ps2 + o * r * inner + c0, (float*)pd2 + o * inner + c0, r, len, inner, kind);

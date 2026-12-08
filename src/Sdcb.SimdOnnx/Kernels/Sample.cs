@@ -71,6 +71,7 @@ internal static unsafe class Sample
     /// GridSample: x [N, C, H, W] (channels-last storage when <paramref name="nhwc"/>), grid [N, Ho, Wo, 2],
     /// dst [N, C, Ho, Wo] in the same storage order as x.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void GridSample(ReadOnlySpan<float> x, int n, int c, int h, int w, ReadOnlySpan<float> grid,
         Span<float> dst, int ho, int wo, GridSampleP p, bool nhwc)
     {
@@ -80,7 +81,7 @@ internal static unsafe class Sample
         {
             float* xp = xp0, gp = gp0, dp = dp0;
             long plane = (long)h * w, oplane = (long)ho * wo;
-            Nhwc.For(n * ho, (long)n * ho * wo * c * 4, row =>
+            Nhwc.For(n * ho, (long)n * ho * wo * c * 4, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (row) =>
             {
                 int b = row / ho, oy = row % ho;
                 float* gr = gp + ((long)b * ho + oy) * wo * 2;
@@ -146,6 +147,7 @@ internal static unsafe class Sample
     /// PRelu with one slope per logical channel: storage is [outer, C, inner] (inner = the product of the
     /// physical dims after the channel axis; 1 for channels-last).
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void PRelu(ReadOnlySpan<float> src, Span<float> dst, float[] slope, int inner)
     {
         int c = slope.Length;
@@ -158,7 +160,7 @@ internal static unsafe class Sample
             float* sp = sp0, dp = dp0, wp = wp0;
             if (inner == 1)
             {
-                Nhwc.For(outer, src.Length, r =>
+                Nhwc.For(outer, src.Length, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r) =>
                 {
                     float* s = sp + (long)r * c, d = dp + (long)r * c;
                     int i = 0;
@@ -184,6 +186,7 @@ internal static unsafe class Sample
     /// [n·b², c, hs, ws] (batch index (n·b + i)·b + j holds pixels (a·b + i, x·b + j)); storage
     /// channels-last when <paramref name="nhwc"/>. Space pixels past h / w read as zeros / are dropped.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void SpaceBatch(ReadOnlySpan<float> src, Span<float> dst, int n, int c, int h, int w, int b, bool nhwc, bool toBatch)
     {
         int hs = (h + b - 1) / b, ws = (w + b - 1) / b;
@@ -196,7 +199,7 @@ internal static unsafe class Sample
             // one task per (image, space row): it touches row y of the space tensor and row y / b of
             // sub-image (y % b, *) — disjoint writes in both directions
             int rows = n * hs * b;
-            Nhwc.For(rows, space, t =>
+            Nhwc.For(rows, space, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int img = t / (hs * b), y = t % (hs * b), i = y % b, a = y / b;
                 bool inside = y < h;

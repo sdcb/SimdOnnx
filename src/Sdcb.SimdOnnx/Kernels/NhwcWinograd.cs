@@ -95,6 +95,7 @@ internal static unsafe partial class Nhwc
         }
     }
 
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void WinogradConv(ReadOnlySpan<float> src, int ih, int iw, int ic,
         Span<float> dst, int oh, int ow, int oc, ConvP p, NhwcConvPlan kp, ReadOnlySpan<float> add)
     {
@@ -111,7 +112,7 @@ internal static unsafe partial class Nhwc
                 WinogradGrouped(a, dp, ap);
                 return;
             }
-            For(chunks, (long)oh * ow * oc * ic, chunk =>
+            For(chunks, (long)oh * ow * oc * ic, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (chunk) =>
             {
                 int t0 = chunk * a.T;
                 WinoTiles(a, t0, Math.Min(a.T, nt - t0), dp, ap, 0);
@@ -124,6 +125,7 @@ internal static unsafe partial class Nhwc
     /// <paramref name="dp"/> whose row 0 is output row <paramref name="rowBase"/> (rows past
     /// Oh are skipped). Every tile's math is independent of how tiles are grouped.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void WinoTiles(in WinoArgs a, int t0, int tn, float* dp, float* ap, int rowBase)
     {
         int ic = a.Ic, T = a.T, tw = a.Tw, nb = a.Nb, oc = a.Oc, ow = a.Ow, oh = a.Oh;
@@ -188,6 +190,7 @@ internal static unsafe partial class Nhwc
 
     /// <summary>Output transform + bias/residual/activation epilogue of one 16-oc block for tn tiles;
     /// tile t's 36 products are m[xi*mStride + t*mRow + 0..15].</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void WinoOutput(float* m, long mStride, int mRow, int tn, int t0, int tw, int oh, int ow, int oc,
         int ocOff, float* bb, float* dp, float* ap, int rowBase, ActivationKind act, float* tmp, bool avx, bool avx512)
     {

@@ -32,6 +32,7 @@ internal sealed class UpHeadPlan
 internal static unsafe partial class FusedKernels
 {
     /// <summary>dst = clamp(a / max(b, eps), lo, hi) (<see cref="SafeDivOp"/>), in bands of 64K elements.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void SafeDiv(ReadOnlySpan<float> a, ReadOnlySpan<float> b, Span<float> dst, float eps, float lo, float hi)
     {
         int n = dst.Length;
@@ -40,7 +41,7 @@ internal static unsafe partial class FusedKernels
         fixed (float* pa = a, pb = b, pd = dst)
         {
             float* ca = pa, cb = pb, cd = pd;
-            Par.For(0, (n + Band - 1) / Band, t =>
+            Par.For(0, (n + Band - 1) / Band, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int i = t * Band, end = Math.Min(n, i + Band), vl = Vector<float>.Count;
                 var ve = new Vector<float>(eps);
@@ -74,6 +75,7 @@ internal static unsafe partial class FusedKernels
     /// full-resolution resize/add tensors live only in a per-pixel stack buffer. Per-element
     /// math follows the unfused nodes (bias-initialized, channel-ascending accumulation).
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void UpHead(ReadOnlySpan<float> src, int ih, int iw, int c, ReadOnlySpan<float> skip,
         Span<float> dst, int oh, int ow, float sy, float sx, UpHeadP p, UpHeadPlan kp,
         int skipH = 0, int skipW = 0, int skipC = 0)
@@ -116,7 +118,7 @@ internal static unsafe partial class FusedKernels
                 UpHead512(sp, iw, c, kpp, sc is not null, ca, dp, oh, ow, y0, y1, x0, x1, wy, wx, relu, skipRelu, wp, bp, oc, act);
                 return;
             }
-            For(oh, (long)oh * ow * c * (oc + 4), y =>
+            For(oh, (long)oh * ow * c * (oc + 4), [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 float* s = stackalloc float[c + 8];
                 float* acc = stackalloc float[8];
@@ -192,6 +194,7 @@ internal static unsafe partial class FusedKernels
 
 
     // out[y,x,c] = in[y+off_g, x, c] (logical axis 2) or in[y, x+off_g, c] (axis 3), zero-fill
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ChannelShift(ReadOnlySpan<float> src, int h, int w, int c,
         Span<float> dst, ShiftP p)
     {
@@ -200,7 +203,7 @@ internal static unsafe partial class FusedKernels
         fixed (float* sp0 = src, dp0 = dst)
         {
             float* sp = sp0, dp = dp0;
-            For(h, (long)h * w * c, y =>
+            For(h, (long)h * w * c, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
                 for (int x = 0; x < w; x++)
                 {
@@ -222,6 +225,7 @@ internal static unsafe partial class FusedKernels
         }
     }
     // out[c,y,x] = in[c, y+dy_g] (axis=2) or in[c,y,x+dx_g] (axis=3), zero-fill
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void ChannelShiftNchw(ReadOnlySpan<float> src, int[] inShape, Span<float> dst,
         int[] outShape, ShiftP p)
     {
@@ -277,6 +281,7 @@ internal static unsafe partial class FusedKernels
             g0 = g1;
         }
     }
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static void ChannelShiftNchwAvx2(ReadOnlySpan<float> src, int c, int h, int w,
         Span<float> dst, int axis, int[] offsets, int[] groupEnds)
     {
@@ -286,7 +291,7 @@ internal static unsafe partial class FusedKernels
             float* sp = sp0, dp = dp0;
             int* offa = offp, enda = endp;
             int groups = offsets.Length;
-            Parallel.For(0, c * h, s_po, t =>
+            Parallel.For(0, c * h, s_po, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
             {
                 int ch = t / h, y = t % h;
                 int off = 0;

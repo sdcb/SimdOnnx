@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Sdcb.SimdOnnx.Kernels;
 using Sdcb.SimdOnnx.Onnx;
@@ -32,6 +33,8 @@ internal sealed unsafe class InferenceSession : IDisposable
     /// </summary>
     internal InferenceSession(ExecPlan plan, nint arena)
     {
+        KernelStatics.EnsureInitialized();
+        PreJit.Start();
         _plan = plan;
         _arenaBytes = (long)plan.ArenaFloats * sizeof(float);
         if (arena == 0)
@@ -48,6 +51,9 @@ internal sealed unsafe class InferenceSession : IDisposable
         _outputValue = plan.OutputValue;
         _nodeTicks = new long[plan.Nodes.Length];
         CpuKernels.Pack(plan, null);
+        // loop bodies up front (own arenas, packed with the outer plan): none of it lands in the first run
+        foreach (ExecNode n in plan.Nodes)
+            if (n.P is LoopP { Body: { } bp }) (_bodies ??= new())[n] = new InferenceSession(bp);
     }
     /// <summary>Input tensor shape (e.g. [1,3,H,W]).</summary>
     public int[] InputShape => _plan.Values[_inputValue].Shape;
@@ -102,6 +108,7 @@ internal sealed unsafe class InferenceSession : IDisposable
     }
 
     /// <summary>Runs the graph. Input must already be written to <see cref="Input"/>.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public void Run()
     {
         _loops?.Clear();
@@ -606,6 +613,7 @@ internal sealed unsafe class InferenceSession : IDisposable
     /// Runs a loop on the host's schedule: per iteration the host side (counters, positions) is evaluated here and
     /// written into the body's host inputs, the body plan runs, and its carried outputs become the next inputs.
     /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private void RunLoop(ExecNode n)
     {
         var p = (LoopP)n.P!;
