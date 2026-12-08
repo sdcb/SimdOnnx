@@ -51,9 +51,9 @@ public unsafe class VkKernelTests
         float[] x = Rand(rng, ih * iw * c), cpu = new float[oh * ow * c];
         Nhwc.MaxPool(x, ih, iw, c, cpu, oh, ow,
             new PoolP { Kernel = [k, k], Strides = [st, st], Pads = [pad, pad, pad, pad], FuseRelu = relu != 0 });
-        byte[] pc = new byte[48];
+        byte[] pc = new byte[52];   // last field: batch n
         Buffer.BlockCopy(new uint[] { (uint)c, (uint)ih, (uint)iw, (uint)oh, (uint)ow, (uint)k, (uint)k, (uint)st, (uint)st,
-            (uint)pad, (uint)pad, relu }, 0, pc, 0, 48);
+            (uint)pad, (uint)pad, relu, 1u }, 0, pc, 0, 52);
         uint lanes = shader == "maxpool4" ? 4u : 1u;
         float[] got = RunGpu(dev, shader, [x], cpu.Length, pc, ((uint)cpu.Length / lanes + 255) / 256);
         AssertClose(got, cpu, 1e-6f, shader);
@@ -80,9 +80,10 @@ public unsafe class VkKernelTests
         for (int ch = 0; ch < c; ch++)
             for (int t = 0; t < 9; t++) wp[t * c + ch] = wt[ch * 9 + t];
         uint flags = 1u | (reflect ? 2u : 0u) | (act == 1 ? 4u : 0u) | (act == 3 ? 16u : 0u);
-        byte[] pc = new byte[52];
+        byte[] pc = new byte[56];   // ..., flags, padVal, batch n
         Buffer.BlockCopy(new uint[] { (uint)c, (uint)h, (uint)w, (uint)h, (uint)w, 3u, 3u, 1u, 1u, 1u, 1u, flags }, 0, pc, 0, 48);
         Buffer.BlockCopy(new float[] { 0f }, 0, pc, 48, 4);
+        Buffer.BlockCopy(new uint[] { 1u }, 0, pc, 52, 4);
         uint lanes = shader == "depthwise4" ? 4u : 1u;
         float[] got = RunGpu(dev, shader, [x, wp, b], cpu.Length, pc, ((uint)cpu.Length / lanes + 255) / 256);
         AssertClose(got, cpu, 2e-3f, shader);   // GPU erf polynomial vs CPU erf for gelu
