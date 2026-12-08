@@ -5,7 +5,7 @@ using Sdcb.SimdOnnx.Kernels;
 
 namespace Sdcb.SimdOnnx.Bench;
 
-/// <summary>Kernel micro-benchmarks: <c>--micro ew|dw|conv ...</c> (single thread).</summary>
+/// <summary>Kernel micro-benchmarks: <c>--micro ew|dw|conv1x1|gemm ...</c> (single thread unless the case takes a thread list).</summary>
 internal static class Micro
 {
     public static void Run(string[] args)
@@ -311,6 +311,77 @@ internal static class Micro
                 GC.KeepAlive(cm);
                 break;
             }
+            case "conv1x1":
+            case "gemm":
+            {
+                // dense 1x1 conv / constant-B Gemm GF/s: micro conv1x1|gemm [threads=1,4,8,16] [shapes|layout|v6|all]
+                // shapes: HxWxICxOC (conv1x1) or MxKxN (gemm), comma-separated. MICRO_ACT = epilogue act,
+                // MICRO_ADD=1 = residual addend (conv1x1), MICRO_AB=1 = old vs new scheduling, ABBA in-process; MICRO_COLD=1 = L3 evicted before each call.
+                bool gemm = args[0] == "gemm";
+                int[] threads = (args.Length > 1 ? args[1] : "1,4,8,16").Split(',').Select(int.Parse).ToArray();
+                string set = args.Length > 2 ? args[2] : "all";
+                string[] layout = gemm
+                    ? ["13125x256x256", "13125x256x1024", "13125x1024x256", "300x256x256", "300x256x1024", "300x1024x256"]
+                    : ["25x25x3328x1024", "50x50x2176x512", "50x50x1664x512", "100x100x704x256", "25x25x1024x2048",
+                       "50x50x512x1024", "100x100x512x256", "200x200x336x64"];
+                string[] v6 = gemm
+                    ? ["80x480x480", "40x120x480", "160x256x64", "40x64x6625"]
+                    : ["12x40x512x512", "12x80x256x256", "24x80x128x128", "24x160x64x128", "48x320x32x64", "12x320x64x256",
+                       "3x80x480x480", "6x40x256x512", "160x160x24x96", "80x80x96x48"];
+                string[] shapes = set switch
+                {
+                    "layout" => layout,
+                    "v6" => v6,
+                    "all" => [.. layout, .. v6],
+                    _ => set.Split(','),
+                };
+                var act = Enum.Parse<ActivationKind>(Environment.GetEnvironmentVariable("MICRO_ACT") ?? "None");
+                bool ab = Environment.GetEnvironmentVariable("MICRO_AB") == "1";
+                bool withAdd = Environment.GetEnvironmentVariable("MICRO_ADD") == "1";
+                Console.WriteLine($"{(gemm ? "gemm" : "conv1x1"),-22} act={act} GF/s per thread count" + (ab ? " (old / new, ABBA)" : ""));
+                Console.WriteLine($"{"shape",-22}" + string.Concat(threads.Select(t => ab ? $"{"t" + t + " old",9}{"new",8}" : $"{"t" + t,9}")));
+                foreach (string sh in shapes)
+                {
+                    int[] d = sh.Split('x').Select(int.Parse).ToArray();
+                    int m = gemm ? d[0] : d[0] * d[1], k = gemm ? d[1] : d[2], n = gemm ? d[2] : d[3];
+                    float[] src = Rand(m * k, 1), wt = Rand(n * k, 2), bias = Rand(n, 3), dst = new float[m * n];
+                    float[] add = withAdd && !gemm ? Rand(m * n, 4) : [];
+                    var p = new ConvP { Pads = [0, 0, 0, 0], Strides = [1, 1], Dilations = [1, 1], Kernel = [1, 1], Act = act };
+                    NhwcConvPlan kp = gemm ? Nhwc.PackGemm(wt, k, n, false, bias) : Nhwc.Pack(wt, [n, k, 1, 1], bias, 1, k);
+                    Action run = gemm
+                        ? () => Nhwc.Gemm(src, m, k, dst, n, kp, act)
+                        : () => Nhwc.Conv(src, d[0], d[1], k, dst, d[0], d[1], n, p, kp, add);
+                    double flop = 2.0 * m * n * k;
+                    string same = "";
+                    if (ab)
+                    {
+                        // old vs new scheduling must agree bit for bit (K blocking keeps the summation order)
+                        bool keep = Nhwc.GemmSched;
+                        Nhwc.GemmSched = false; run(); float[] want = (float[])dst.Clone();
+                        Nhwc.GemmSched = true; Array.Clear(dst); run();
+                        Nhwc.GemmSched = keep;
+                        same = want.AsSpan().SequenceEqual(dst) ? "  bit-identical" : "  MISMATCH";
+                    }
+                    Console.Write($"{sh,-22}");
+                    foreach (int t in threads)
+                        using (Par.Use(t))
+                        {
+                            if (!ab) { Console.Write($"{flop / Secs(run) / 1e9,9:F0}"); continue; }
+                            bool keep = Nhwc.GemmSched;
+                            double o = 0, nw = 0;
+                            foreach (bool mode in new[] { false, true, true, false })
+                            {
+                                Nhwc.GemmSched = mode;
+                                double s = Secs(run);
+                                if (mode) nw += s; else o += s;
+                            }
+                            Nhwc.GemmSched = keep;
+                            Console.Write($"{2 * flop / o / 1e9,9:F0}{2 * flop / nw / 1e9,8:F0}");
+                        }
+                    Console.WriteLine(same);
+                }
+                break;
+            }
             case "dw":
             {
                 foreach ((int h, int w, int c, int k, int s) in new[] { (5, 80, 64, 5, 1), (40, 80, 8, 3, 1), (20, 80, 16, 3, 1), (6, 80, 48, 3, 1) })
@@ -345,6 +416,46 @@ internal static class Micro
     {
         var r = new Random(seed);
         return Enumerable.Range(0, n).Select(_ => (float)r.NextDouble() * 2 - 1).ToArray();
+    }
+
+    /// <summary>Seconds per call: warm-up, then the median of 5 batches of about 60 ms each.</summary>
+    internal static double Secs(Action a)
+    {
+        if (Environment.GetEnvironmentVariable("MICRO_COLD") == "1") return SecsCold(a);
+        long t0 = Stopwatch.GetTimestamp();
+        int warm = 0;
+        do { a(); warm++; } while (warm < 3 || Stopwatch.GetElapsedTime(t0).TotalMilliseconds < 40);
+        double per = Stopwatch.GetElapsedTime(t0).TotalSeconds / warm;
+        int iters = Math.Max(1, (int)(0.06 / per));
+        var b = new double[5];
+        for (int r = 0; r < b.Length; r++)
+        {
+            t0 = Stopwatch.GetTimestamp();
+            for (int i = 0; i < iters; i++) a();
+            b[r] = Stopwatch.GetElapsedTime(t0).TotalSeconds / iters;
+        }
+        Array.Sort(b);
+        return b[2];
+    }
+
+    private static byte[]? s_evict;
+
+    /// <summary>MICRO_COLD=1: median of 15 single calls, each after streaming a 96 MB buffer (evicts L3),
+    /// so weights and activations arrive from DRAM as they do inside a model run.</summary>
+    internal static double SecsCold(Action a)
+    {
+        s_evict ??= new byte[96 << 20];
+        var b = new double[15];
+        a();
+        for (int r = 0; r < b.Length; r++)
+        {
+            Parallel.For(0, 16, i => s_evict.AsSpan(i * (6 << 20), 6 << 20).Fill((byte)r));
+            long t0 = Stopwatch.GetTimestamp();
+            a();
+            b[r] = Stopwatch.GetElapsedTime(t0).TotalSeconds;
+        }
+        Array.Sort(b);
+        return b[b.Length / 2];
     }
 
     internal static void Time(string name, Action a, int iters = 2000)

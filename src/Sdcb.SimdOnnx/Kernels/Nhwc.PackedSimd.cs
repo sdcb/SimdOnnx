@@ -183,6 +183,25 @@ internal static unsafe partial class Nhwc
         }
     }
 
+    /// <summary>PackedSimd <see cref="GemmSchedule"/> strip: tiles [t0, t1) × oc block blk over the whole K
+    /// (no K blocking on this tier: the kernel has no accumulate mode), as <see cref="GemmPk"/> does per task.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void GStripPk(in GemmArgs g, int t0, int t1, int blk)
+    {
+        int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
+        float** ptrs = stackalloc float*[PkTile];
+        float* part = stackalloc float[PkTile * Ob];
+        float* wb = g.W + (long)blk * k * Ob, bb = g.Bias + blk * Ob;
+        for (int tile = t0; tile < t1; tile++)
+        {
+            int m0 = tile * PkTile, rows = Math.Min(PkTile, m - m0);
+            for (int i = 0; i < PkTile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            TilePkK(ptrs, PkTile, 1, k, (long)k * Ob, wb, bb, part, Ob);
+            long o = (long)m0 * n + blk * Ob;
+            StorePk(part, rows, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes, g.Act);
+        }
+    }
+
     /// <summary>
     /// One depthwise output pixel on PackedSimd: 16 then 4 channels per step, bias-initialized, taps
     /// ascending, + residual, activation. Returns the first channel left for the scalar tail.

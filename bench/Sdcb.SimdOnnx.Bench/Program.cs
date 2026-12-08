@@ -6,7 +6,8 @@ using G = Sdcb.SimdOnnx;
 // usage: <model.onnx> <input_HxW.f32> <engines: gcdr,gcdr-vk,gcdr-mtl,...> [threads] [iters]
 if (args[0] == "--micro")
 {
-    // kernel micro-benchmarks run single-threaded; whole-model runs (multi) take a thread count instead
+    // kernel micro-benchmarks run single-threaded (conv1x1 / gemm set their own budgets via Par.Use);
+    // whole-model runs (multi) take a thread count instead
     if (args[1] != "multi") Environment.SetEnvironmentVariable("GCDRNET_THREADS", "1");
     Sdcb.SimdOnnx.Bench.Micro.Run(args[1..]);
     return;

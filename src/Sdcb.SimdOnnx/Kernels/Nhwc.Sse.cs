@@ -174,15 +174,16 @@ internal static unsafe partial class Nhwc
         Sse.Store(d1, r10); Sse.Store(d1 + 4, r11); Sse.Store(d1 + 8, r12); Sse.Store(d1 + 12, r13);
     }
 
-    /// <summary>Residual / activation epilogue of a finished [rows][16] scratch tile.</summary>
+    /// <summary>Residual / activation epilogue of a finished [rows][16] scratch tile (row stride
+    /// <paramref name="ps"/>; part == outp with ps == oc runs it in place).</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    internal static void StoreSse(float* part, int rows, float* outp, float* addp, int oc, int lanes, ActivationKind act)
+    internal static void StoreSse(float* part, int rows, float* outp, float* addp, int oc, int lanes, ActivationKind act, int ps = Ob)
     {
         if (lanes == Ob)
         {
             if (act == ActivationKind.None)
             {
-                for (int r = 0; r < rows; r++, part += Ob)
+                for (int r = 0; r < rows; r++, part += ps)
                 {
                     float* o = outp + (long)r * oc;
                     V4 v0 = LdSse(part), v1 = LdSse(part + 4), v2 = LdSse(part + 8), v3 = LdSse(part + 12);
@@ -199,7 +200,7 @@ internal static unsafe partial class Nhwc
             if (act == ActivationKind.Relu)
             {
                 V4 z = V4.Zero;
-                for (int r = 0; r < rows; r++, part += Ob)
+                for (int r = 0; r < rows; r++, part += ps)
                 {
                     float* o = outp + (long)r * oc;
                     V4 v0 = LdSse(part), v1 = LdSse(part + 4), v2 = LdSse(part + 8), v3 = LdSse(part + 12);
@@ -217,7 +218,7 @@ internal static unsafe partial class Nhwc
             if (act == ActivationKind.HardSwish)
             {
                 V4 c6 = Vector128.Create(1f / 6f), half = Vector128.Create(0.5f), z = V4.Zero, one = Vector128.Create(1f);
-                for (int r = 0; r < rows; r++, part += Ob)
+                for (int r = 0; r < rows; r++, part += ps)
                 {
                     float* o = outp + (long)r * oc;
                     V4 v0 = LdSse(part), v1 = LdSse(part + 4), v2 = LdSse(part + 8), v3 = LdSse(part + 12);
@@ -234,7 +235,7 @@ internal static unsafe partial class Nhwc
                 }
                 return;
             }
-            for (int r = 0; r < rows; r++, part += Ob)
+            for (int r = 0; r < rows; r++, part += ps)
             {
                 float* o = outp + (long)r * oc;
                 V4 v0 = LdSse(part), v1 = LdSse(part + 4), v2 = LdSse(part + 8), v3 = LdSse(part + 12);
@@ -249,7 +250,7 @@ internal static unsafe partial class Nhwc
             }
             return;
         }
-        for (int r = 0; r < rows; r++, part += Ob)
+        for (int r = 0; r < rows; r++, part += ps)
         {
             float* o = outp + (long)r * oc;
             float* ad = addp == null ? null : addp + (long)r * oc;
@@ -433,6 +434,140 @@ internal static unsafe partial class Nhwc
                         ap == null ? null : ap + (long)m0 * oc + blk * Ob, oc, lanes, act);
                 }
             });
+        }
+    }
+
+    /// <summary>
+    /// <see cref="GemmSchedule"/> K-block kernel on SSE: <paramref name="tiles"/> full 6-row × 16-oc
+    /// tiles (rows a + r·lda, k = 0..kc-1, weights wb [kc][16]) in one call — one callee-saved XMM
+    /// prologue per strip, as <see cref="Pointwise6x16StripSse"/>, same op order. Init = bias, or
+    /// (bb == null) the partial sums in dst; optional Relu; stored to dst + r·ds.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining | MethodImplCompat.AggressiveOptimization)]
+    internal static void GStripSseK(float* a, long lda, int tiles, int kc, float* wb, float* bb, float* dst, int ds, bool relu)
+    {
+        for (int t = 0; t < tiles; t++)
+        {
+            float* p0 = a + (long)t * SseTile * lda;
+            float* p1 = p0 + lda, p2 = p1 + lda, p3 = p2 + lda, p4 = p3 + lda, p5 = p4 + lda;
+            float* oBase = dst + (long)t * SseTile * ds;
+            for (int h = 0; h < Ob; h += 8)
+            {
+                V4 a0, a1, a2, a3, a4, a5, b0, b1, b2, b3, b4, b5;
+                if (bb != null)
+                {
+                    a0 = LdSse(bb + h); b0 = LdSse(bb + h + 4);
+                    a1 = a2 = a3 = a4 = a5 = a0;
+                    b1 = b2 = b3 = b4 = b5 = b0;
+                }
+                else
+                {
+                    float* s = oBase + h;
+                    a0 = LdSse(s); b0 = LdSse(s + 4); s += ds;
+                    a1 = LdSse(s); b1 = LdSse(s + 4); s += ds;
+                    a2 = LdSse(s); b2 = LdSse(s + 4); s += ds;
+                    a3 = LdSse(s); b3 = LdSse(s + 4); s += ds;
+                    a4 = LdSse(s); b4 = LdSse(s + 4); s += ds;
+                    a5 = LdSse(s); b5 = LdSse(s + 4);
+                }
+                float* w = wb + h;
+                int c = 0;
+                for (; c + 2 <= kc; c += 2, w += 2 * Ob)
+                {
+                    V4 w0 = LdSse(w), w1 = LdSse(w + 4);
+                    V4 v = Vector128.Create(p0[c]);
+                    a0 = MadSse(a0, v, w0); b0 = MadSse(b0, v, w1);
+                    v = Vector128.Create(p1[c]);
+                    a1 = MadSse(a1, v, w0); b1 = MadSse(b1, v, w1);
+                    v = Vector128.Create(p2[c]);
+                    a2 = MadSse(a2, v, w0); b2 = MadSse(b2, v, w1);
+                    v = Vector128.Create(p3[c]);
+                    a3 = MadSse(a3, v, w0); b3 = MadSse(b3, v, w1);
+                    v = Vector128.Create(p4[c]);
+                    a4 = MadSse(a4, v, w0); b4 = MadSse(b4, v, w1);
+                    v = Vector128.Create(p5[c]);
+                    a5 = MadSse(a5, v, w0); b5 = MadSse(b5, v, w1);
+
+                    w0 = LdSse(w + Ob); w1 = LdSse(w + Ob + 4);
+                    v = Vector128.Create(p0[c + 1]);
+                    a0 = MadSse(a0, v, w0); b0 = MadSse(b0, v, w1);
+                    v = Vector128.Create(p1[c + 1]);
+                    a1 = MadSse(a1, v, w0); b1 = MadSse(b1, v, w1);
+                    v = Vector128.Create(p2[c + 1]);
+                    a2 = MadSse(a2, v, w0); b2 = MadSse(b2, v, w1);
+                    v = Vector128.Create(p3[c + 1]);
+                    a3 = MadSse(a3, v, w0); b3 = MadSse(b3, v, w1);
+                    v = Vector128.Create(p4[c + 1]);
+                    a4 = MadSse(a4, v, w0); b4 = MadSse(b4, v, w1);
+                    v = Vector128.Create(p5[c + 1]);
+                    a5 = MadSse(a5, v, w0); b5 = MadSse(b5, v, w1);
+                }
+                for (; c < kc; c++, w += Ob)
+                {
+                    V4 w0 = LdSse(w), w1 = LdSse(w + 4);
+                    V4 v = Vector128.Create(p0[c]);
+                    a0 = MadSse(a0, v, w0); b0 = MadSse(b0, v, w1);
+                    v = Vector128.Create(p1[c]);
+                    a1 = MadSse(a1, v, w0); b1 = MadSse(b1, v, w1);
+                    v = Vector128.Create(p2[c]);
+                    a2 = MadSse(a2, v, w0); b2 = MadSse(b2, v, w1);
+                    v = Vector128.Create(p3[c]);
+                    a3 = MadSse(a3, v, w0); b3 = MadSse(b3, v, w1);
+                    v = Vector128.Create(p4[c]);
+                    a4 = MadSse(a4, v, w0); b4 = MadSse(b4, v, w1);
+                    v = Vector128.Create(p5[c]);
+                    a5 = MadSse(a5, v, w0); b5 = MadSse(b5, v, w1);
+                }
+                if (relu)
+                {
+                    V4 z = V4.Zero;
+                    a0 = Sse.Max(a0, z); b0 = Sse.Max(b0, z); a1 = Sse.Max(a1, z); b1 = Sse.Max(b1, z);
+                    a2 = Sse.Max(a2, z); b2 = Sse.Max(b2, z); a3 = Sse.Max(a3, z); b3 = Sse.Max(b3, z);
+                    a4 = Sse.Max(a4, z); b4 = Sse.Max(b4, z); a5 = Sse.Max(a5, z); b5 = Sse.Max(b5, z);
+                }
+                float* d = oBase + h;
+                Sse.Store(d, a0); Sse.Store(d + 4, b0); d += ds;
+                Sse.Store(d, a1); Sse.Store(d + 4, b1); d += ds;
+                Sse.Store(d, a2); Sse.Store(d + 4, b2); d += ds;
+                Sse.Store(d, a3); Sse.Store(d + 4, b3); d += ds;
+                Sse.Store(d, a4); Sse.Store(d + 4, b4); d += ds;
+                Sse.Store(d, a5); Sse.Store(d + 4, b5);
+            }
+        }
+    }
+
+    /// <summary>
+    /// SSE <see cref="GemmSchedule"/> strip (see <see cref="GStripAvx"/>): full tiles through
+    /// <see cref="GStripSseK"/> accumulating in dst, the residual / activation epilogue on the last K
+    /// block (Relu without residual in the kernel, else <see cref="StoreSse"/> in place); row / lane
+    /// tail tiles run the whole K on the first block (<see cref="TileSseK"/> / <see cref="TileSseTail12"/>).
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void GStripSse(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    {
+        int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
+        float* wfull = g.W + (long)blk * k * Ob, bb = g.Bias + blk * Ob;
+        ActivationKind act = g.Act;
+        int fullEnd = lanes < Ob ? t0 : Math.Min(t1, m / SseTile);
+        if (fullEnd > t0)
+        {
+            long m0 = (long)t0 * SseTile, o = m0 * n + blk * Ob;
+            bool relu = last && act == ActivationKind.Relu && g.Add == null;
+            GStripSseK(g.A + m0 * k + k0, k, fullEnd - t0, kl, wfull + (long)k0 * Ob, first ? bb : null, g.Dst + o, n, relu);
+            if (last && !relu && (act != ActivationKind.None || g.Add != null))
+                StoreSse(g.Dst + o, (fullEnd - t0) * SseTile, g.Dst + o, g.Add == null ? null : g.Add + o, n, Ob, act, n);
+        }
+        if (!first || fullEnd >= t1) return;
+        float** ptrs = stackalloc float*[SseTile];
+        float* part = stackalloc float[SseTile * Ob];
+        for (int tile = fullEnd; tile < t1; tile++)
+        {
+            int m0 = tile * SseTile, rows = Math.Min(SseTile, m - m0);
+            for (int i = 0; i < SseTile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            if (rows <= 2) TileSseTail12(ptrs, SseTile, rows, 1, k, (long)k * Ob, wfull, bb, part, Ob);
+            else TileSseK(ptrs, SseTile, 1, k, (long)k * Ob, wfull, bb, part, Ob);
+            long o = (long)m0 * n + blk * Ob;
+            StoreSse(part, rows, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes, act);
         }
     }
 

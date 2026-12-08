@@ -271,6 +271,52 @@ internal static unsafe partial class Nhwc
         StoreRow(dst, a5, b5, c5, d5);
     }
 
+    /// <summary>
+    /// NEON <see cref="GemmSchedule"/> strip (see <see cref="GStripAvx"/>): full tiles accumulate in dst
+    /// through <see cref="TileNeonK(float**, int, int, int, long, float*, float*, float*, int, bool)"/>'s
+    /// dst-init mode, the epilogue on the last K block (Relu without residual in the kernel, else the
+    /// <see cref="TileNeonStore"/> math in place); row / lane tail tiles run the whole K on the first block.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void GStripNeon(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    {
+        int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
+        float* wfull = g.W + (long)blk * k * Ob, wb = wfull + (long)k0 * Ob, bb = g.Bias + blk * Ob;
+        ActivationKind act = g.Act;
+        bool relu = last && act == ActivationKind.Relu && g.Add == null;
+        bool post = last && !relu && (act != ActivationKind.None || g.Add != null);
+        int fullEnd = lanes < Ob ? t0 : Math.Min(t1, m / Tile);
+        float** ptrs = stackalloc float*[Tile];
+        for (int tile = t0; tile < fullEnd; tile++)
+        {
+            long m0 = (long)tile * Tile;
+            for (int i = 0; i < Tile; i++) ptrs[i] = g.A + (m0 + i) * k;
+            float* outp = g.Dst + m0 * n + blk * Ob;
+            TileNeonK(ptrs, 1, k0, kl, 0, wb, first ? bb : null, outp, n, relu);
+            if (!post) continue;
+            float* addp = g.Add == null ? null : g.Add + m0 * n + blk * Ob;
+            for (int r = 0; r < Tile; r++)
+            {
+                float* o = outp + (long)r * n;
+                float* ad = addp == null ? null : addp + (long)r * n;
+                for (int l = 0; l < Ob; l += 4)
+                {
+                    V4 v = Ld4(o + l);
+                    if (ad != null) v = AdvSimd.Add(v, Ld4(ad + l));
+                    AdvSimd.Store(o + l, Act4(v, act));
+                }
+            }
+        }
+        if (!first || fullEnd >= t1) return;
+        for (int tile = fullEnd; tile < t1; tile++)
+        {
+            int m0 = tile * Tile, rows = Math.Min(Tile, m - m0);
+            for (int i = 0; i < Tile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            long o = (long)m0 * n + blk * Ob;
+            TileNeon(ptrs, rows, 1, k, wfull, bb, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes, act);
+        }
+    }
+
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static void StoreRow(float* d, V4 a, V4 b, V4 c, V4 e)
     {

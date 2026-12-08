@@ -38,6 +38,11 @@ internal static unsafe partial class Nhwc
     internal static ParallelOptions PO => Par.Options;
     internal static bool UseAvx => Avx2.IsSupported && Fma.IsSupported;
 
+    /// <summary>Dense 1x1 conv / constant-B Gemm through <see cref="GemmSchedule"/> (2-D task grid,
+    /// K blocking); SIMDONNX_NOGEMMSCHED=1 restores the per-row / row-group scheduling (A/B only).
+    /// Mutable for in-process A/B (micro bench, tests).</summary>
+    internal static bool GemmSched = Env.Flag("NOGEMMSCHED") != "1";
+
     /// <summary>
     /// body(0..n-1), split into min(threads, n) contiguous static shards when <paramref name="work"/>
     /// (≈ MAC/64 for dense convs) is worth a fork; rows of one kernel cost about the same.
@@ -145,6 +150,7 @@ internal static unsafe partial class Nhwc
     public static void Gemm(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
         NhwcConvPlan kp, ActivationKind act)
     {
+        if (GemmSched && GemmSchedule.TryRun(a, m, k, dst, n, kp, default, act)) return;
         if (UseAvx512) { Gemm512(a, m, k, dst, n, kp, act); return; }
         if (UsePacked) { GemmPk(a, m, k, dst, n, kp, act); return; }
         if (UseSse) { GemmSse(a, m, k, dst, n, kp, act); return; }
@@ -187,6 +193,10 @@ internal static unsafe partial class Nhwc
             oh *= batch;
             batch = 1;
         }
+        if (GemmSched && batch == 1 && !kp.Depthwise && kp.WinoU is null
+            && p.Kernel is [1, 1] && p.Strides is [1, 1] && p.Pads.All(x => x == 0)
+            && GemmSchedule.TryRun(src, oh * ow, ic, dst, oc, kp, add, p.Act))
+            return;   // pointwise: a GEMM with M = pixels
         if (batch > 1 && (kp.WinoU is not null || (UseAvx512 && !kp.Depthwise)))
         {
             int inImg = ih * iw * ic, outImg = oh * ow * oc;
@@ -390,6 +400,116 @@ internal static unsafe partial class Nhwc
         Avx.Store(dst, a3); Avx.Store(dst + 8, b3); dst += ds;
         Avx.Store(dst, a4); Avx.Store(dst + 8, b4); dst += ds;
         Avx.Store(dst, a5); Avx.Store(dst + 8, b5);
+    }
+
+    /// <summary>
+    /// One K block of a 6 × 16 GEMM tile (<see cref="GemmSchedule"/>): rows a + r·lda, k = 0..kc-1,
+    /// weights w ([kc][16]). Init = bias <paramref name="bb"/>, or (bb == null) the partial sums in dst;
+    /// then optionally + add (rows add + r·ds) and Relu; stored to dst + r·ds. Same per-element op
+    /// order as <see cref="TileAvxK"/> + <see cref="Store16"/>, never calls out.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void TileAvxAcc(float* a, long lda, int kc, float* w, float* bb, float* dst, int ds, float* add, bool relu)
+    {
+        F32x8 a0, a1, a2, a3, a4, a5, b0, b1, b2, b3, b4, b5;
+        if (bb != null)
+        {
+            a0 = Avx.LoadVector256(bb); b0 = Avx.LoadVector256(bb + 8);
+            a1 = a2 = a3 = a4 = a5 = a0;
+            b1 = b2 = b3 = b4 = b5 = b0;
+        }
+        else
+        {
+            float* s = dst;
+            a0 = Avx.LoadVector256(s); b0 = Avx.LoadVector256(s + 8); s += ds;
+            a1 = Avx.LoadVector256(s); b1 = Avx.LoadVector256(s + 8); s += ds;
+            a2 = Avx.LoadVector256(s); b2 = Avx.LoadVector256(s + 8); s += ds;
+            a3 = Avx.LoadVector256(s); b3 = Avx.LoadVector256(s + 8); s += ds;
+            a4 = Avx.LoadVector256(s); b4 = Avx.LoadVector256(s + 8); s += ds;
+            a5 = Avx.LoadVector256(s); b5 = Avx.LoadVector256(s + 8);
+        }
+        float* p0 = a, p1 = p0 + lda, p2 = p1 + lda, p3 = p2 + lda, p4 = p3 + lda, p5 = p4 + lda;
+        for (int c = 0; c < kc; c++, w += Ob)
+        {
+            F32x8 w0 = Avx.LoadVector256(w), w1 = Avx.LoadVector256(w + 8);
+            F32x8 v0 = Avx.BroadcastScalarToVector256(p0 + c), v1 = Avx.BroadcastScalarToVector256(p1 + c);
+            a0 = Fma.MultiplyAdd(v0, w0, a0); b0 = Fma.MultiplyAdd(v0, w1, b0);
+            a1 = Fma.MultiplyAdd(v1, w0, a1); b1 = Fma.MultiplyAdd(v1, w1, b1);
+            F32x8 v2 = Avx.BroadcastScalarToVector256(p2 + c), v3 = Avx.BroadcastScalarToVector256(p3 + c);
+            a2 = Fma.MultiplyAdd(v2, w0, a2); b2 = Fma.MultiplyAdd(v2, w1, b2);
+            a3 = Fma.MultiplyAdd(v3, w0, a3); b3 = Fma.MultiplyAdd(v3, w1, b3);
+            F32x8 v4 = Avx.BroadcastScalarToVector256(p4 + c), v5 = Avx.BroadcastScalarToVector256(p5 + c);
+            a4 = Fma.MultiplyAdd(v4, w0, a4); b4 = Fma.MultiplyAdd(v4, w1, b4);
+            a5 = Fma.MultiplyAdd(v5, w0, a5); b5 = Fma.MultiplyAdd(v5, w1, b5);
+        }
+        if (add != null)
+        {
+            float* q = add;
+            a0 = Avx.Add(a0, Avx.LoadVector256(q)); b0 = Avx.Add(b0, Avx.LoadVector256(q + 8)); q += ds;
+            a1 = Avx.Add(a1, Avx.LoadVector256(q)); b1 = Avx.Add(b1, Avx.LoadVector256(q + 8)); q += ds;
+            a2 = Avx.Add(a2, Avx.LoadVector256(q)); b2 = Avx.Add(b2, Avx.LoadVector256(q + 8)); q += ds;
+            a3 = Avx.Add(a3, Avx.LoadVector256(q)); b3 = Avx.Add(b3, Avx.LoadVector256(q + 8)); q += ds;
+            a4 = Avx.Add(a4, Avx.LoadVector256(q)); b4 = Avx.Add(b4, Avx.LoadVector256(q + 8)); q += ds;
+            a5 = Avx.Add(a5, Avx.LoadVector256(q)); b5 = Avx.Add(b5, Avx.LoadVector256(q + 8));
+        }
+        if (relu)
+        {
+            // V256.Max = Act8's Relu (IEEE max), not Avx.Max
+            F32x8 z = F32x8.Zero;
+            a0 = V256.Max(a0, z); b0 = V256.Max(b0, z); a1 = V256.Max(a1, z); b1 = V256.Max(b1, z);
+            a2 = V256.Max(a2, z); b2 = V256.Max(b2, z); a3 = V256.Max(a3, z); b3 = V256.Max(b3, z);
+            a4 = V256.Max(a4, z); b4 = V256.Max(b4, z); a5 = V256.Max(a5, z); b5 = V256.Max(b5, z);
+        }
+        Avx.Store(dst, a0); Avx.Store(dst + 8, b0); dst += ds;
+        Avx.Store(dst, a1); Avx.Store(dst + 8, b1); dst += ds;
+        Avx.Store(dst, a2); Avx.Store(dst + 8, b2); dst += ds;
+        Avx.Store(dst, a3); Avx.Store(dst + 8, b3); dst += ds;
+        Avx.Store(dst, a4); Avx.Store(dst + 8, b4); dst += ds;
+        Avx.Store(dst, a5); Avx.Store(dst + 8, b5);
+    }
+
+    /// <summary>
+    /// AVX2 <see cref="GemmSchedule"/> strip: tiles [t0, t1) × oc block <paramref name="blk"/> for
+    /// k in [k0, k0 + kl). Full tiles accumulate in dst (<see cref="TileAvxAcc"/>), the epilogue on the
+    /// last K block (in the kernel for None / Relu, else <see cref="Store16"/> in place); tiles with a
+    /// row or lane tail run the whole K on the first block through <see cref="TileAvx"/>.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void GStripAvx(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    {
+        int m = g.M, k = g.K, n = g.N, lanes = Math.Min(Ob, n - blk * Ob);
+        float* wfull = g.W + (long)blk * k * Ob, wb = wfull + (long)k0 * Ob, bb = g.Bias + blk * Ob;
+        ActivationKind act = g.Act;
+        bool inKernel = act is ActivationKind.None or ActivationKind.Relu, relu = last && act == ActivationKind.Relu;
+        int fullEnd = lanes < Ob ? t0 : Math.Min(t1, m / Tile);
+        for (int tile = t0; tile < fullEnd; tile++)
+        {
+            long m0 = (long)tile * Tile;
+            float* outp = g.Dst + m0 * n + blk * Ob;
+            float* addp = g.Add == null ? null : g.Add + m0 * n + blk * Ob;
+            if (!first && tile + 1 < fullEnd)
+            {
+                // the next tile's partial sums: 6 strided rows the hardware prefetchers do not predict
+                float* nx = outp + (long)Tile * n;
+                for (int r = 0; r < Tile; r++) Sse.Prefetch0(nx + (long)r * n);
+            }
+            TileAvxAcc(g.A + m0 * k + k0, k, kl, wb, first ? bb : null, outp, n, last && inKernel ? addp : null, relu);
+            if (last && !inKernel)
+                for (int r = 0; r < Tile; r++)
+                {
+                    float* o = outp + (long)r * n;
+                    Store16(o, addp == null ? null : addp + (long)r * n, Avx.LoadVector256(o), Avx.LoadVector256(o + 8), Ob, act);
+                }
+        }
+        if (!first || fullEnd >= t1) return;
+        float** ptrs = stackalloc float*[Tile];
+        for (int tile = fullEnd; tile < t1; tile++)
+        {
+            int m0 = tile * Tile, rows = Math.Min(Tile, m - m0);
+            for (int i = 0; i < Tile; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            long o = (long)m0 * n + blk * Ob;
+            TileAvx(ptrs, rows, 1, k, wfull, bb, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes, act);
+        }
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

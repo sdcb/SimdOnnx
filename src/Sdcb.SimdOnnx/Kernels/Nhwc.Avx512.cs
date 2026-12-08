@@ -241,6 +241,223 @@ internal static unsafe partial class Nhwc
         }
     }
 
+    /// <summary>
+    /// One K block of a Tile5 × 32 GEMM tile (<see cref="GemmSchedule"/>): rows a + r·lda, k = 0..kc-1,
+    /// weights wb / wb + wStep ([kc][16] each). Init = bias, or (bb == null) the partial sums in dst;
+    /// then optionally + add (rows add + r·ds) and Relu (as <see cref="Epilogue512"/>); stored to dst + r·ds.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void Tile512x32Acc(float* a, long lda, int kc, float* wb, long wStep, float* bb, float* dst, int ds, float* add, bool relu)
+    {
+        F32x16 a0, b0, a1, b1, a2, b2, a3, b3, a4, b4, a5, b5, a6, b6, a7, b7, a8, b8, a9, b9;
+        if (bb != null)
+        {
+            a0 = Avx512F.LoadVector512(bb); b0 = Avx512F.LoadVector512(bb + Ob);
+            a1 = a0; a2 = a0; a3 = a0; a4 = a0; a5 = a0; a6 = a0; a7 = a0; a8 = a0; a9 = a0;
+            b1 = b0; b2 = b0; b3 = b0; b4 = b0; b5 = b0; b6 = b0; b7 = b0; b8 = b0; b9 = b0;
+        }
+        else
+        {
+            a0 = Avx512F.LoadVector512(dst + 0 * (long)ds); b0 = Avx512F.LoadVector512(dst + 0 * (long)ds + Ob);
+            a1 = Avx512F.LoadVector512(dst + 1 * (long)ds); b1 = Avx512F.LoadVector512(dst + 1 * (long)ds + Ob);
+            a2 = Avx512F.LoadVector512(dst + 2 * (long)ds); b2 = Avx512F.LoadVector512(dst + 2 * (long)ds + Ob);
+            a3 = Avx512F.LoadVector512(dst + 3 * (long)ds); b3 = Avx512F.LoadVector512(dst + 3 * (long)ds + Ob);
+            a4 = Avx512F.LoadVector512(dst + 4 * (long)ds); b4 = Avx512F.LoadVector512(dst + 4 * (long)ds + Ob);
+            a5 = Avx512F.LoadVector512(dst + 5 * (long)ds); b5 = Avx512F.LoadVector512(dst + 5 * (long)ds + Ob);
+            a6 = Avx512F.LoadVector512(dst + 6 * (long)ds); b6 = Avx512F.LoadVector512(dst + 6 * (long)ds + Ob);
+            a7 = Avx512F.LoadVector512(dst + 7 * (long)ds); b7 = Avx512F.LoadVector512(dst + 7 * (long)ds + Ob);
+            a8 = Avx512F.LoadVector512(dst + 8 * (long)ds); b8 = Avx512F.LoadVector512(dst + 8 * (long)ds + Ob);
+            a9 = Avx512F.LoadVector512(dst + 9 * (long)ds); b9 = Avx512F.LoadVector512(dst + 9 * (long)ds + Ob);
+        }
+        float* p0 = a + 0 * lda, p1 = a + 1 * lda, p2 = a + 2 * lda, p3 = a + 3 * lda, p4 = a + 4 * lda, p5 = a + 5 * lda, p6 = a + 6 * lda, p7 = a + 7 * lda, p8 = a + 8 * lda, p9 = a + 9 * lda;
+        float* w = wb, x = wb + wStep;
+        for (int c = 0; c < kc; c++, w += Ob, x += Ob)
+        {
+            F32x16 wa = Avx512F.LoadVector512(w), wx = Avx512F.LoadVector512(x);
+            F32x16 v = Vector512.Create(p0[c]);
+            a0 = Avx512F.FusedMultiplyAdd(v, wa, a0); b0 = Avx512F.FusedMultiplyAdd(v, wx, b0);
+            v = Vector512.Create(p1[c]);
+            a1 = Avx512F.FusedMultiplyAdd(v, wa, a1); b1 = Avx512F.FusedMultiplyAdd(v, wx, b1);
+            v = Vector512.Create(p2[c]);
+            a2 = Avx512F.FusedMultiplyAdd(v, wa, a2); b2 = Avx512F.FusedMultiplyAdd(v, wx, b2);
+            v = Vector512.Create(p3[c]);
+            a3 = Avx512F.FusedMultiplyAdd(v, wa, a3); b3 = Avx512F.FusedMultiplyAdd(v, wx, b3);
+            v = Vector512.Create(p4[c]);
+            a4 = Avx512F.FusedMultiplyAdd(v, wa, a4); b4 = Avx512F.FusedMultiplyAdd(v, wx, b4);
+            v = Vector512.Create(p5[c]);
+            a5 = Avx512F.FusedMultiplyAdd(v, wa, a5); b5 = Avx512F.FusedMultiplyAdd(v, wx, b5);
+            v = Vector512.Create(p6[c]);
+            a6 = Avx512F.FusedMultiplyAdd(v, wa, a6); b6 = Avx512F.FusedMultiplyAdd(v, wx, b6);
+            v = Vector512.Create(p7[c]);
+            a7 = Avx512F.FusedMultiplyAdd(v, wa, a7); b7 = Avx512F.FusedMultiplyAdd(v, wx, b7);
+            v = Vector512.Create(p8[c]);
+            a8 = Avx512F.FusedMultiplyAdd(v, wa, a8); b8 = Avx512F.FusedMultiplyAdd(v, wx, b8);
+            v = Vector512.Create(p9[c]);
+            a9 = Avx512F.FusedMultiplyAdd(v, wa, a9); b9 = Avx512F.FusedMultiplyAdd(v, wx, b9);
+        }
+        if (add != null)
+        {
+            a0 = Avx512F.Add(a0, Avx512F.LoadVector512(add + 0 * (long)ds)); b0 = Avx512F.Add(b0, Avx512F.LoadVector512(add + 0 * (long)ds + Ob));
+            a1 = Avx512F.Add(a1, Avx512F.LoadVector512(add + 1 * (long)ds)); b1 = Avx512F.Add(b1, Avx512F.LoadVector512(add + 1 * (long)ds + Ob));
+            a2 = Avx512F.Add(a2, Avx512F.LoadVector512(add + 2 * (long)ds)); b2 = Avx512F.Add(b2, Avx512F.LoadVector512(add + 2 * (long)ds + Ob));
+            a3 = Avx512F.Add(a3, Avx512F.LoadVector512(add + 3 * (long)ds)); b3 = Avx512F.Add(b3, Avx512F.LoadVector512(add + 3 * (long)ds + Ob));
+            a4 = Avx512F.Add(a4, Avx512F.LoadVector512(add + 4 * (long)ds)); b4 = Avx512F.Add(b4, Avx512F.LoadVector512(add + 4 * (long)ds + Ob));
+            a5 = Avx512F.Add(a5, Avx512F.LoadVector512(add + 5 * (long)ds)); b5 = Avx512F.Add(b5, Avx512F.LoadVector512(add + 5 * (long)ds + Ob));
+            a6 = Avx512F.Add(a6, Avx512F.LoadVector512(add + 6 * (long)ds)); b6 = Avx512F.Add(b6, Avx512F.LoadVector512(add + 6 * (long)ds + Ob));
+            a7 = Avx512F.Add(a7, Avx512F.LoadVector512(add + 7 * (long)ds)); b7 = Avx512F.Add(b7, Avx512F.LoadVector512(add + 7 * (long)ds + Ob));
+            a8 = Avx512F.Add(a8, Avx512F.LoadVector512(add + 8 * (long)ds)); b8 = Avx512F.Add(b8, Avx512F.LoadVector512(add + 8 * (long)ds + Ob));
+            a9 = Avx512F.Add(a9, Avx512F.LoadVector512(add + 9 * (long)ds)); b9 = Avx512F.Add(b9, Avx512F.LoadVector512(add + 9 * (long)ds + Ob));
+        }
+        if (relu)
+        {
+            F32x16 z = F32x16.Zero;
+            a0 = Avx512F.Max(a0, z); b0 = Avx512F.Max(b0, z);
+            a1 = Avx512F.Max(a1, z); b1 = Avx512F.Max(b1, z);
+            a2 = Avx512F.Max(a2, z); b2 = Avx512F.Max(b2, z);
+            a3 = Avx512F.Max(a3, z); b3 = Avx512F.Max(b3, z);
+            a4 = Avx512F.Max(a4, z); b4 = Avx512F.Max(b4, z);
+            a5 = Avx512F.Max(a5, z); b5 = Avx512F.Max(b5, z);
+            a6 = Avx512F.Max(a6, z); b6 = Avx512F.Max(b6, z);
+            a7 = Avx512F.Max(a7, z); b7 = Avx512F.Max(b7, z);
+            a8 = Avx512F.Max(a8, z); b8 = Avx512F.Max(b8, z);
+            a9 = Avx512F.Max(a9, z); b9 = Avx512F.Max(b9, z);
+        }
+        Avx512F.Store(dst + 0 * (long)ds, a0); Avx512F.Store(dst + 0 * (long)ds + Ob, b0);
+        Avx512F.Store(dst + 1 * (long)ds, a1); Avx512F.Store(dst + 1 * (long)ds + Ob, b1);
+        Avx512F.Store(dst + 2 * (long)ds, a2); Avx512F.Store(dst + 2 * (long)ds + Ob, b2);
+        Avx512F.Store(dst + 3 * (long)ds, a3); Avx512F.Store(dst + 3 * (long)ds + Ob, b3);
+        Avx512F.Store(dst + 4 * (long)ds, a4); Avx512F.Store(dst + 4 * (long)ds + Ob, b4);
+        Avx512F.Store(dst + 5 * (long)ds, a5); Avx512F.Store(dst + 5 * (long)ds + Ob, b5);
+        Avx512F.Store(dst + 6 * (long)ds, a6); Avx512F.Store(dst + 6 * (long)ds + Ob, b6);
+        Avx512F.Store(dst + 7 * (long)ds, a7); Avx512F.Store(dst + 7 * (long)ds + Ob, b7);
+        Avx512F.Store(dst + 8 * (long)ds, a8); Avx512F.Store(dst + 8 * (long)ds + Ob, b8);
+        Avx512F.Store(dst + 9 * (long)ds, a9); Avx512F.Store(dst + 9 * (long)ds + Ob, b9);
+    }
+
+    /// <summary><see cref="Tile512x32Acc"/> for a single 16-oc block (odd block count tail).</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void Tile512x16Acc(float* a, long lda, int kc, float* wb, float* bb, float* dst, int ds, float* add, bool relu)
+    {
+        F32x16 a0, a1, a2, a3, a4, a5, a6, a7, a8, a9;
+        if (bb != null)
+        {
+            a0 = Avx512F.LoadVector512(bb);
+            a1 = a0; a2 = a0; a3 = a0; a4 = a0; a5 = a0; a6 = a0; a7 = a0; a8 = a0; a9 = a0;
+        }
+        else
+        {
+            a0 = Avx512F.LoadVector512(dst + 0 * (long)ds);
+            a1 = Avx512F.LoadVector512(dst + 1 * (long)ds);
+            a2 = Avx512F.LoadVector512(dst + 2 * (long)ds);
+            a3 = Avx512F.LoadVector512(dst + 3 * (long)ds);
+            a4 = Avx512F.LoadVector512(dst + 4 * (long)ds);
+            a5 = Avx512F.LoadVector512(dst + 5 * (long)ds);
+            a6 = Avx512F.LoadVector512(dst + 6 * (long)ds);
+            a7 = Avx512F.LoadVector512(dst + 7 * (long)ds);
+            a8 = Avx512F.LoadVector512(dst + 8 * (long)ds);
+            a9 = Avx512F.LoadVector512(dst + 9 * (long)ds);
+        }
+        float* p0 = a + 0 * lda, p1 = a + 1 * lda, p2 = a + 2 * lda, p3 = a + 3 * lda, p4 = a + 4 * lda, p5 = a + 5 * lda, p6 = a + 6 * lda, p7 = a + 7 * lda, p8 = a + 8 * lda, p9 = a + 9 * lda;
+        float* w = wb;
+        for (int c = 0; c < kc; c++, w += Ob)
+        {
+            F32x16 wa = Avx512F.LoadVector512(w);
+            a0 = Avx512F.FusedMultiplyAdd(Vector512.Create(p0[c]), wa, a0);
+            a1 = Avx512F.FusedMultiplyAdd(Vector512.Create(p1[c]), wa, a1);
+            a2 = Avx512F.FusedMultiplyAdd(Vector512.Create(p2[c]), wa, a2);
+            a3 = Avx512F.FusedMultiplyAdd(Vector512.Create(p3[c]), wa, a3);
+            a4 = Avx512F.FusedMultiplyAdd(Vector512.Create(p4[c]), wa, a4);
+            a5 = Avx512F.FusedMultiplyAdd(Vector512.Create(p5[c]), wa, a5);
+            a6 = Avx512F.FusedMultiplyAdd(Vector512.Create(p6[c]), wa, a6);
+            a7 = Avx512F.FusedMultiplyAdd(Vector512.Create(p7[c]), wa, a7);
+            a8 = Avx512F.FusedMultiplyAdd(Vector512.Create(p8[c]), wa, a8);
+            a9 = Avx512F.FusedMultiplyAdd(Vector512.Create(p9[c]), wa, a9);
+        }
+        if (add != null)
+        {
+            a0 = Avx512F.Add(a0, Avx512F.LoadVector512(add + 0 * (long)ds));
+            a1 = Avx512F.Add(a1, Avx512F.LoadVector512(add + 1 * (long)ds));
+            a2 = Avx512F.Add(a2, Avx512F.LoadVector512(add + 2 * (long)ds));
+            a3 = Avx512F.Add(a3, Avx512F.LoadVector512(add + 3 * (long)ds));
+            a4 = Avx512F.Add(a4, Avx512F.LoadVector512(add + 4 * (long)ds));
+            a5 = Avx512F.Add(a5, Avx512F.LoadVector512(add + 5 * (long)ds));
+            a6 = Avx512F.Add(a6, Avx512F.LoadVector512(add + 6 * (long)ds));
+            a7 = Avx512F.Add(a7, Avx512F.LoadVector512(add + 7 * (long)ds));
+            a8 = Avx512F.Add(a8, Avx512F.LoadVector512(add + 8 * (long)ds));
+            a9 = Avx512F.Add(a9, Avx512F.LoadVector512(add + 9 * (long)ds));
+        }
+        if (relu)
+        {
+            F32x16 z = F32x16.Zero;
+            a0 = Avx512F.Max(a0, z);
+            a1 = Avx512F.Max(a1, z);
+            a2 = Avx512F.Max(a2, z);
+            a3 = Avx512F.Max(a3, z);
+            a4 = Avx512F.Max(a4, z);
+            a5 = Avx512F.Max(a5, z);
+            a6 = Avx512F.Max(a6, z);
+            a7 = Avx512F.Max(a7, z);
+            a8 = Avx512F.Max(a8, z);
+            a9 = Avx512F.Max(a9, z);
+        }
+        Avx512F.Store(dst + 0 * (long)ds, a0);
+        Avx512F.Store(dst + 1 * (long)ds, a1);
+        Avx512F.Store(dst + 2 * (long)ds, a2);
+        Avx512F.Store(dst + 3 * (long)ds, a3);
+        Avx512F.Store(dst + 4 * (long)ds, a4);
+        Avx512F.Store(dst + 5 * (long)ds, a5);
+        Avx512F.Store(dst + 6 * (long)ds, a6);
+        Avx512F.Store(dst + 7 * (long)ds, a7);
+        Avx512F.Store(dst + 8 * (long)ds, a8);
+        Avx512F.Store(dst + 9 * (long)ds, a9);
+    }
+
+    /// <summary>
+    /// AVX-512 <see cref="GemmSchedule"/> strip: tiles [t0, t1) of <see cref="Tile5"/> rows × oc blocks
+    /// blk, blk+1 for k in [k0, k0 + kl), as <see cref="GStripAvx"/>: full tiles accumulate in dst, the
+    /// epilogue on the last K block (in the kernel for None / Relu, else <see cref="Store16"/> in place,
+    /// as <see cref="Epilogue512"/>); tiles with a row or lane tail run the whole K on the first block.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void GStrip512(in GemmArgs g, int t0, int t1, int blk, int k0, int kl, bool first, bool last)
+    {
+        int m = g.M, k = g.K, n = g.N, nblk = Math.Min(2, g.Nb - blk);
+        long wStep = (long)k * Ob;
+        int lanes0 = Math.Min(Ob, n - blk * Ob), lanes1 = nblk == 2 ? Math.Min(Ob, n - (blk + 1) * Ob) : 0;
+        float* wfull = g.W + blk * wStep, wb = wfull + (long)k0 * Ob, bb = g.Bias + blk * Ob;
+        ActivationKind act = g.Act;
+        bool inKernel = act is ActivationKind.None or ActivationKind.Relu, relu = last && act == ActivationKind.Relu;
+        bool fullLanes = lanes0 == Ob && (nblk == 1 || lanes1 == Ob);
+        int fullEnd = fullLanes ? Math.Min(t1, m / Tile5) : t0;
+        for (int tile = t0; tile < fullEnd; tile++)
+        {
+            long m0 = (long)tile * Tile5;
+            float* outp = g.Dst + m0 * n + blk * Ob;
+            float* addp = g.Add == null ? null : g.Add + m0 * n + blk * Ob;
+            float* ap = g.A + m0 * k + k0, init = first ? bb : null, fadd = last && inKernel ? addp : null;
+            if (nblk == 2) Tile512x32Acc(ap, k, kl, wb, wStep, init, outp, n, fadd, relu);
+            else Tile512x16Acc(ap, k, kl, wb, init, outp, n, fadd, relu);
+            if (last && !inKernel)
+                for (int r = 0; r < Tile5; r++)
+                    for (int h = 0; h < nblk; h++)
+                    {
+                        float* o = outp + (long)r * n + h * Ob;
+                        Store16(o, addp == null ? null : addp + (long)r * n + h * Ob, Avx.LoadVector256(o), Avx.LoadVector256(o + 8), Ob, act);
+                    }
+        }
+        if (!first || fullEnd >= t1) return;
+        float** ptrs = stackalloc float*[Tile5];
+        float* part = stackalloc float[Tile5 * 2 * Ob];
+        for (int tile = fullEnd; tile < t1; tile++)
+        {
+            int m0 = tile * Tile5, rows = Math.Min(Tile5, m - m0);
+            for (int i = 0; i < Tile5; i++) ptrs[i] = g.A + (long)(m0 + Math.Min(i, rows - 1)) * k;
+            long o = (long)m0 * n + blk * Ob;
+            Tile512(ptrs, nblk, 1, k, wfull, wStep, bb, part);
+            Epilogue512(part, rows, nblk, g.Dst + o, g.Add == null ? null : g.Add + o, n, lanes0, lanes1, act);
+        }
+    }
+
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static void Gemm512(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
         NhwcConvPlan kp, ActivationKind act)

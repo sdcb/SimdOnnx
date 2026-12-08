@@ -169,6 +169,7 @@ namespace System.Runtime.Intrinsics.X86
         public static bool IsSupported => false;
         public static Vector128<float> LoadVector128(float* p) => throw NotSupported.Ex();
         public static void Store(float* p, Vector128<float> v) => throw NotSupported.Ex();
+        public static void Prefetch0(void* p) => throw NotSupported.Ex();
         public static Vector128<float> Add(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
         public static Vector128<float> Subtract(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
         public static Vector128<float> Multiply(Vector128<float> a, Vector128<float> b) => throw NotSupported.Ex();
