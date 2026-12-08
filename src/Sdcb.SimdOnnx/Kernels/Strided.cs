@@ -248,7 +248,16 @@ internal static unsafe class Strided
                     }
                     for (; i < inner; i++) pd[i] = pc[i] != 0f ? px[i * ix] : py[i * iy];
                 }
-                else if (ic == 0 && ix == 0 && iy == 0) Fill(pd, inner, *pc != 0f ? *px : *py);
+                else if (ic == 0)
+                {
+                    // one condition per row (a [.., 1] mask over the channels): the row is x's or y's
+                    bool t = *pc != 0f;
+                    float* ps = t ? px : py;
+                    long st = t ? ix : iy;
+                    if (st == 0) Fill(pd, inner, *ps);
+                    else if (st == 1) Buffer.MemoryCopy(ps, pd, inner * 4L, inner * 4L);
+                    else for (int i = 0; i < inner; i++) pd[i] = ps[i * st];
+                }
                 else
                     for (int i = 0; i < inner; i++) pd[i] = pc[i * ic] != 0f ? px[i * ix] : py[i * iy];
             }

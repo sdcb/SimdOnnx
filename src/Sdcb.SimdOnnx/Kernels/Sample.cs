@@ -79,46 +79,60 @@ internal static unsafe class Sample
             throw new ArgumentException("GridSample: buffer too small.");
         fixed (float* xp0 = x, gp0 = grid, dp0 = dst)
         {
+            if (nhwc)
+            {
+                GridSampleNhwc(xp0, (long)h * w * c, c, n, c, h, w, gp0, (long)ho * wo * 2, (long)wo * 2, dp0, ho, wo, p);
+                return;
+            }
             float* xp = xp0, gp = gp0, dp = dp0;
             long plane = (long)h * w, oplane = (long)ho * wo;
             Nhwc.For(n * ho, (long)n * ho * wo * c * 4, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (row) =>
             {
                 int b = row / ho, oy = row % ho;
                 float* gr = gp + ((long)b * ho + oy) * wo * 2;
-                if (nhwc)
+                float* xb = xp + b * plane * c;
+                float* ob = dp + (long)b * oplane * c + (long)oy * wo;
+                for (int ox = 0; ox < wo; ox++)
                 {
-                    float* xb = xp + b * plane * c;
-                    float* orow = dp + ((long)b * oplane + (long)oy * wo) * c;
-                    for (int ox = 0; ox < wo; ox++)
-                    {
-                        Taps(gr[2 * ox], gr[2 * ox + 1], h, w, p, out int o00, out int o01, out int o10, out int o11,
-                            out float w00, out float w01, out float w10, out float w11);
-                        float* o = orow + (long)ox * c;
-                        if (c < 8)
-                        {
-                            float* a0 = xb + (long)o00 * c, a1 = xb + (long)o01 * c, a2 = xb + (long)o10 * c, a3 = xb + (long)o11 * c;
-                            for (int ch = 0; ch < c; ch++) o[ch] = w00 * a0[ch] + w01 * a1[ch] + w10 * a2[ch] + w11 * a3[ch];
-                        }
-                        else Blend4(xb + (long)o00 * c, xb + (long)o01 * c, xb + (long)o10 * c, xb + (long)o11 * c,
-                            w00, w01, w10, w11, o, c);
-                    }
-                }
-                else
-                {
-                    float* xb = xp + b * plane * c;
-                    float* ob = dp + (long)b * oplane * c + (long)oy * wo;
-                    for (int ox = 0; ox < wo; ox++)
-                    {
-                        Taps(gr[2 * ox], gr[2 * ox + 1], h, w, p, out int o00, out int o01, out int o10, out int o11,
-                            out float w00, out float w01, out float w10, out float w11);
-                        float* src = xb;
-                        float* o = ob + ox;
-                        for (int ch = 0; ch < c; ch++, src += plane, o += oplane)
-                            *o = w00 * src[o00] + w01 * src[o01] + w10 * src[o10] + w11 * src[o11];
-                    }
+                    Taps(gr[2 * ox], gr[2 * ox + 1], h, w, p, out int o00, out int o01, out int o10, out int o11,
+                        out float w00, out float w01, out float w10, out float w11);
+                    float* src = xb;
+                    float* o = ob + ox;
+                    for (int ch = 0; ch < c; ch++, src += plane, o += oplane)
+                        *o = w00 * src[o00] + w01 * src[o01] + w10 * src[o10] + w11 * src[o11];
                 }
             });
         }
+    }
+
+    /// <summary>
+    /// GridSample with channels-contiguous taps read through strides, dense channels-last dst [N, Ho, Wo, C].
+    /// Source pixel (b, y, x) starts at x + b·<paramref name="sb"/> + (y·w + x)·<paramref name="sp"/> (rows are
+    /// w pixels apart: NHWC, or any storage with H right outside W and C innermost, e.g. the [H, W, N, C] value
+    /// slices of deformable attention); grid row (b, oy) starts at g + b·<paramref name="gsb"/> + oy·<paramref name="gsr"/>
+    /// with (x, y) pairs contiguous along Wo.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void GridSampleNhwc(float* xp, long sb, long sp, int n, int c, int h, int w,
+        float* gp, long gsb, long gsr, float* dp, int ho, int wo, GridSampleP p)
+    {
+        Nhwc.For(n * ho, (long)n * ho * wo * c * 4, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (row) =>
+        {
+            int b = row / ho, oy = row % ho;
+            float* gr = gp + b * gsb + oy * gsr;
+            float* xb = xp + b * sb;
+            float* orow = dp + ((long)b * ho + oy) * wo * c;
+            for (int ox = 0; ox < wo; ox++)
+            {
+                Taps(gr[2 * ox], gr[2 * ox + 1], h, w, p, out int o00, out int o01, out int o10, out int o11,
+                    out float w00, out float w01, out float w10, out float w11);
+                float* o = orow + (long)ox * c;
+                float* a0 = xb + o00 * sp, a1 = xb + o01 * sp, a2 = xb + o10 * sp, a3 = xb + o11 * sp;
+                if (c < 8)
+                    for (int ch = 0; ch < c; ch++) o[ch] = w00 * a0[ch] + w01 * a1[ch] + w10 * a2[ch] + w11 * a3[ch];
+                else Blend4(a0, a1, a2, a3, w00, w01, w10, w11, o, c);
+            }
+        });
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

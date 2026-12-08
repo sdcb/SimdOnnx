@@ -121,6 +121,28 @@ public class LoopTests
         }
     }
 
+    /// <summary>The CPU executor evaluates each trip's host side once per plan (LoopP.Trip): runs of one plan with
+    /// different trip counts (the device condition ends them at 4, then the host bound at 6, then 4 again), on one
+    /// session and on a second one, must match a fresh evaluation every time.</summary>
+    [Fact]
+    public void WhileLoop_HostTripsCachedAcrossRuns()
+    {
+        float[] x = [0.25f, -0.5f, 1f, 2f];
+        ExecPlan plan = GraphCompiler.Compile(WhileModel(), [1, 4]);
+        using var s1 = new InferenceSession(plan);
+        using var s2 = new InferenceSession(plan);
+        foreach ((InferenceSession s, float th, int trips) in new[] { (s1, 3.5f, 4), (s1, 100f, 6), (s1, 3.5f, 4), (s2, 100f, 6), (s2, 3.5f, 4) })
+        {
+            var rows = new List<float>();
+            for (int k = 0; k < trips; k++) rows.AddRange(x.Select(v => v * k + k));
+            x.CopyTo(s.GetInput(0));
+            s.GetInput(1)[0] = th;
+            s.Run();
+            Near("cpu", $"rows th={th}", rows.ToArray(), s.GetOutput(0).ToArray(), [1, trips, 4], s.GetOutputShape(0));
+            Near("cpu", $"accF th={th}", [trips], s.GetOutput(2).ToArray(), [1, 1], s.GetOutputShape(2));
+        }
+    }
+
     [Fact]
     public void WhileLoop_PlanShape()
     {

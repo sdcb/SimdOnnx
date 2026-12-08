@@ -277,7 +277,7 @@ internal static partial class GraphCompiler
             }
             if (opt.Nhwc)
                 LayoutPlanner.Run(nodes, values, bufSize, inputValues, ref outputValue, opt.PhysicalIo,
-                    opt.PhysicalIo && !opt.LogicalOutput);
+                    opt.PhysicalIo && !opt.LogicalOutput, cpu: !opt.Gpu && opt.StridedOperands && Env.Flag("NOSTRIDED") != "1");
             if (opt.Nhwc && opt.MemFuse && CompileOptions.MemFusions && fuse)
             {
                 RunPasses(PassStage.Physical, nodes, values, outputValue, opt);
@@ -291,9 +291,13 @@ internal static partial class GraphCompiler
                 nodes.Remove(sink);
             }
             else outputValues = [outputValue];   // the layout pass may have replaced it with a relayouted copy
+            if (fuse && opt.Nhwc && !opt.Gpu && opt.FusePostAdd && Env.Flag("NOFUSE_POSTADD") != "1")
+                FusePostAdd(nodes, values);
             // CPU only: GPU plans keep their concats (shaders address dense buffers)
             Dictionary<int, (int parent, int off)>? subBufs = fuse && opt.Nhwc && !opt.Gpu && opt.FuseConcat && Env.Flag("NOFUSE_CONCAT") != "1"
                 ? FuseConcat(nodes, values, bufSize, inputValues, outputValues) : null;
+            if (fuse && opt.Nhwc && !opt.Gpu && opt.FuseSliceViews && Env.Flag("NOFUSE_SLICE") != "1")
+                subBufs = FuseSliceViews(nodes, values, bufSize, inputValues, outputValues, subBufs);
             PlanArena(nodes, values, bufSize, inputValues, outputValues, opt.ReleaseInputs,
                 out int[] offsets, out int arenaFloats, subBufs);
             if (Env.Flag("DUMP") == "2")
@@ -305,7 +309,7 @@ internal static partial class GraphCompiler
                     string extra = m.P switch
                     {
                         TransposeP t => $" perm=[{string.Join(',', t.Perm)}]",
-                        ConvP c => $" k={c.Kernel[0]}x{c.Kernel[1]} s={c.Strides[0]} g={c.Group} add={Vs(c.AddValue)} act={c.Act}{(c.Pool is { } pl ? $" +maxpool{(pl.FuseRelu ? "+relu" : "")}" : "")}{(c.ConcatIn is { } ci ? $" concat=[{string.Join(' ', ci.Select(Vs))}]" : "")}",
+                        ConvP c => $" k={c.Kernel[0]}x{c.Kernel[1]} s={c.Strides[0]} g={c.Group} add={Vs(c.AddValue)}{(c.PostAdd >= 0 ? $" postadd={Vs(c.PostAdd)}" : "")} act={c.Act}{(c.Pool is { } pl ? $" +maxpool{(pl.FuseRelu ? "+relu" : "")}" : "")}{(c.ConcatIn is { } ci ? $" concat=[{string.Join(' ', ci.Select(Vs))}]" : "")}",
                         GemmP g => $" act={g.Act}",
                         ConcatP c => $" axis={c.Axis}{(c.InPlace is { } ip ? $" inplace={ip.Count(x => x)}/{ip.Length}" : "")}",
                         EwP e => $" {e.Op} act={e.Act}",
@@ -1728,6 +1732,46 @@ internal static partial class GraphCompiler
             : v.Floats is { } f ? Array.ConvertAll(f, e => ConstTensor.ToLong(e))
             : throw new NotSupportedException($"{n.OpType} '{n.Name}': the {what} input must be a constant (it is computed at run time).");
 
+        /// <summary>
+        /// Constant Slice of a float constant (e.g. q / k / v thirds of a fused attention projection) straight from
+        /// the float array: the generic fold widens the whole input to double first (two transient copies of the
+        /// weight per slice, which leave large-object-heap holes behind). Same values (float → double → float is
+        /// exact). False when an operand is not a plain constant int list.
+        /// </summary>
+        [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+        private bool TryFoldFloatSlice(OnnxNodeData n, CValue x0, float[] xf)
+        {
+            if (IntsArg(n, 1, "starts") is not { } starts || IntsArg(n, 2, "ends") is not { } ends) return false;
+            if (n.Inputs.Count > 3 && n.Inputs[3].Length > 0 && V(Input(3, n)).Ints is null) return false;
+            if (n.Inputs.Count > 4 && n.Inputs[4].Length > 0 && V(Input(4, n)).Ints is null) return false;
+            int r = x0.Shape.Length;
+            long[] axes = IntsArg(n, 3, "axes") ?? Enumerable.Range(0, starts.Length).Select(i => (long)i).ToArray();
+            long[] steps = IntsArg(n, 4, "steps") ?? starts.Select(_ => 1L).ToArray();
+            if (axes.Length != starts.Length || ends.Length != starts.Length || steps.Length != starts.Length) return false;
+            SliceRange(x0.Shape, starts, ends, axes, steps, out int[] os, out int[] st, out _, out int[] sp);
+            int[] fs = new int[r], fstep = Enumerable.Repeat(1, r).ToArray();
+            for (int i = 0; i < axes.Length; i++)
+            {
+                int a = checked((int)(axes[i] < 0 ? axes[i] + r : axes[i]));
+                fs[a] = st[i];
+                fstep[a] = sp[i];
+            }
+            long count = 1;
+            foreach (int d in os) count *= d;
+            float[] data = new float[checked((int)count)];
+            int[] inStr = Strides(x0.Shape);
+            int[] c = new int[r];
+            for (long e = 0; e < count; e++)
+            {
+                long off = 0;
+                for (int d = 0; d < r; d++) off += (fs[d] + (long)c[d] * fstep[d]) * inStr[d];
+                data[e] = xf[off];
+                for (int d = r - 1; d >= 0 && ++c[d] == os[d]; d--) c[d] = 0;
+            }
+            AddValue(new CValue { Name = n.Outputs[0], Shape = os, DType = 1, Floats = _m.Intern(n.Outputs[0] + "__fold", data) });
+            return true;
+        }
+
         /// <summary>Evaluates a node over constant inputs (<see cref="ConstFold"/>) and binds its outputs as constants.</summary>
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private void Fold(OnnxNodeData n)
@@ -1750,6 +1794,7 @@ internal static partial class GraphCompiler
                 if (AnyHost(n)) MarkHostFold(n);
                 return;
             }
+            if (op == "Slice" && x0.Floats is { } xf && !AnyHost(n) && TryFoldFloatSlice(n, x0, xf)) return;
             var ins = new ConstTensor?[n.Inputs.Count];
             for (int i = 0; i < ins.Length; i++)
             {

@@ -128,6 +128,9 @@ internal sealed class ConvP
     public float PadValue;           // constant-mode fill
     public int BiasValue = -1;       // value id of per-channel bias, -1 none
     public int AddValue = -1;        // value id of same-shape residual addend, -1 none
+    /// <summary>CPU NHWC plans, 1x1 convs: value id of a same-shape addend summed after the activation
+    /// (out = act(conv + bias [+ AddValue]) + PostAdd; GraphCompiler.FusePostAdd), -1 none.</summary>
+    public int PostAdd = -1;
     public object? KernelPlan;       // packed weights / kernel choice, filled at plan build
     // NHWC plans: fused 2x2/2 max pool epilogue — Out[0] is the pooled tensor
     public PoolP? Pool;
@@ -390,6 +393,7 @@ internal sealed class ExecNode
             return P switch
             {
                 ConvP { ConcatIn: { } ci } c => ConvRefs(c, ci),
+                ConvP { PostAdd: >= 0 } c => ConvRefs(c, []),
                 ConvP { BiasValue: >= 0, AddValue: >= 0 } c => [c.BiasValue, c.AddValue],
                 ConvP { BiasValue: >= 0 } c => [c.BiasValue],
                 ConvP { AddValue: >= 0 } c => [c.AddValue],
@@ -408,6 +412,7 @@ internal sealed class ExecNode
         var r = new List<int>(concatIn.Length + 2);
         if (c.BiasValue >= 0) r.Add(c.BiasValue);
         if (c.AddValue >= 0) r.Add(c.AddValue);
+        if (c.PostAdd >= 0) r.Add(c.PostAdd);
         r.AddRange(concatIn);
         return [.. r];
     }
@@ -419,6 +424,7 @@ internal sealed class ExecNode
             case ConvP c:
                 if (c.BiasValue >= 0) yield return c.BiasValue;
                 if (c.AddValue >= 0) yield return c.AddValue;
+                if (c.PostAdd >= 0) yield return c.PostAdd;
                 if (c.ConcatIn is { } ci) foreach (int v in ci) yield return v;
                 break;
             case GemmP g: if (g.BiasValue >= 0) yield return g.BiasValue; break;
@@ -579,6 +585,23 @@ internal sealed record CompileOptions(bool Nhwc, bool PhysicalIo = false, bool M
     /// identical. GPU plans never get it.
     /// </summary>
     public bool FuseConcat { get; init; } = true;
+    /// <summary>
+    /// CPU plans: a Slice that is one contiguous range of its input becomes a view of the input buffer (no copy;
+    /// GraphCompiler.FuseSliceViews). On by default (SIMDONNX_NOFUSE_SLICE=1 turns it off); the output is identical.
+    /// </summary>
+    public bool FuseSliceViews { get; init; } = true;
+    /// <summary>
+    /// CPU NHWC plans: a residual Add after a 1x1 conv's activation is summed by the conv's GEMM while its output
+    /// tiles are in cache (<see cref="ConvP.PostAdd"/>; GraphCompiler.FusePostAdd). On by default
+    /// (SIMDONNX_NOFUSE_POSTADD=1 turns it off); the output is identical.
+    /// </summary>
+    public bool FusePostAdd { get; init; } = true;
+    /// <summary>
+    /// CPU plans: kernels that read operands through strides (GridSample input and grid) take them in their
+    /// planned storage order instead of a relayouted copy (LayoutPlanner). On by default (SIMDONNX_NOSTRIDED=1
+    /// turns it off); the output is identical.
+    /// </summary>
+    public bool StridedOperands { get; init; } = true;
     public bool Gpu => Target != PlanTarget.Cpu;
     /// <summary>SIMDONNX_NHWC=0 (or legacy GCDRNET_NHWC=0) forces the all-NCHW plan (A/B oracle).</summary>
     public static bool DefaultNhwc { get; } = Env.Flag("NHWC") != "0";

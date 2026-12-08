@@ -218,6 +218,48 @@ internal sealed class LoopP
         return env;
     }
 
+    /// <summary>The host side of one trip as the CPU executor needs it: the host inputs (in <see cref="HostInputs"/>
+    /// order), whether the host lets the loop go on, and the host carried values after the trip.</summary>
+    internal sealed class HostTrip(ConstTensor[] inputs, bool continues, ConstTensor[] next)
+    {
+        public readonly ConstTensor[] Inputs = inputs;
+        public readonly bool Continues = continues;
+        public readonly ConstTensor[] Next = next;
+    }
+
+    /// <summary>Trips whose host side is kept (<see cref="Trip"/>); later trips are evaluated every time.</summary>
+    internal const int CachedTrips = 4096;
+    private HostTrip?[] _trips = [];
+    private readonly object _tripLock = new();
+
+    /// <summary>
+    /// The host side of trip <paramref name="trip"/> (<paramref name="carried"/>: the host carried values after the
+    /// trips before it). The host program reads only constants, the trip index and the host carried values, which
+    /// start from constants: every run sees the same values per trip, so each trip is evaluated once per plan
+    /// (the PP-Structure table decoder spent ~75 µs per trip in the host program) and its checks verified then.
+    /// </summary>
+    public HostTrip Trip(long trip, ConstTensor[] carried)
+    {
+        HostTrip?[] cache = Volatile.Read(ref _trips);
+        if (trip < cache.Length && Volatile.Read(ref cache[trip]) is { } hit) return hit;
+        Dictionary<string, ConstTensor> env = IterationEnv(trip, carried);
+        var ins = new ConstTensor[HostInputs.Length];
+        for (int k = 0; k < ins.Length; k++) ins[k] = env[HostInputs[k]];
+        var r = new HostTrip(ins, HostContinues(env), Next(env));
+        if (trip < CachedTrips)
+            lock (_tripLock)
+            {
+                cache = _trips;
+                if (trip >= cache.Length)
+                {
+                    Array.Resize(ref cache, (int)Math.Min(CachedTrips, Math.Max(trip + 1, cache.Length * 2L)));
+                    Volatile.Write(ref _trips, cache);
+                }
+                if (cache[trip] is null) Volatile.Write(ref cache[trip], r);
+            }
+        return r;
+    }
+
     /// <summary>The host carried values after an iteration evaluated in <paramref name="env"/>.</summary>
     public ConstTensor[] Next(Dictionary<string, ConstTensor> env)
     {

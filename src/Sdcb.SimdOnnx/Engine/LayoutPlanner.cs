@@ -36,6 +36,7 @@ internal sealed class LayoutPlanner
     private bool _drop;                                          // the node being planned dissolved
     private bool _physicalOut;                                   // graph outputs stay in plan layout
     private int _dissolved;
+    private bool _cpu;                                           // CPU plan: kernels that read strides take more layouts
 
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private LayoutPlanner(List<ExecNode> nodes, List<CValue> values, List<int> bufSize)
@@ -45,13 +46,13 @@ internal sealed class LayoutPlanner
 
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public static void Run(List<ExecNode> nodes, List<CValue> values, List<int> bufSize,
-        int[] inputValues, ref int outputValue, bool physicalIn, bool physicalOut)
+        int[] inputValues, ref int outputValue, bool physicalIn, bool physicalOut, bool cpu = false)
     {
         // streamed: relayouts land before the node being planned, dissolved transposes are dropped
         // (one pass, no Insert / RemoveAt shifting the list)
         ExecNode[] input = nodes.ToArray();
         nodes.Clear();
-        var lp = new LayoutPlanner(nodes, values, bufSize) { _physicalOut = physicalOut };
+        var lp = new LayoutPlanner(nodes, values, bufSize) { _physicalOut = physicalOut, _cpu = cpu };
         foreach (int inputValue in inputValues)
         {
             CValue inV = values[inputValue];
@@ -214,9 +215,12 @@ internal sealed class LayoutPlanner
                 break;
             }
             case ExecOp.GridSample:
-                // channels-last input / output (the C values of one tap are contiguous), grid as given [N,Ho,Wo,2]
-                Need(n, 0, Layout.Nhwc);
-                Need(n, 1, Layout.Identity(4));
+                // channels-last input / output (the C values of one tap are contiguous), grid as given [N,Ho,Wo,2].
+                // CPU plans read the input and grid through their strides (Session.RunGridSample): the [H, W, N, C]
+                // value slices of deformable attention and the [Ho, N, Wo, 2] grids need no relayout.
+                L(n.In[0]); L(n.In[1]);
+                if (!_cpu || !InferenceSession.GridInputStrides(_values[n.In[0]], out _, out _)) Need(n, 0, Layout.Nhwc);
+                if (!_cpu || !InferenceSession.GridStrides(_values[n.In[1]], out _, out _)) Need(n, 1, Layout.Identity(4));
                 SetOut(n, Layout.Nhwc);
                 break;
             case ExecOp.SpaceToBatch or ExecOp.BatchToSpace:

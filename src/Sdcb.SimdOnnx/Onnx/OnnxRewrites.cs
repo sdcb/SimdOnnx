@@ -147,14 +147,17 @@ internal static class OnnxRewrites
             float[] b0 = conv.Inputs.Count == 3 ? init[conv.Inputs[2]].AsFloats() : new float[oc];
             if (b0.Length != oc) continue;
             int per = w.Length / oc;
-            float[] fw = new float[w.Length], fb = new float[oc];
+            // weights only this conv reads are scaled in place: a folded copy would leave the original (most of the
+            // model's size for paddle exports) as large-object-heap holes after load
+            bool inPlace = consumers.GetValueOrDefault(conv.Inputs[1]) == 1 && !graphOutputs.Contains(conv.Inputs[1]);
+            float[] fw = inPlace ? w : new float[w.Length], fb = new float[oc];
             for (int c = 0; c < oc; c++)
             {
                 float scale = gamma[c] / MathF.Sqrt(variance[c] + eps);
                 fb[c] = (b0[c] - mean[c]) * scale + beta[c];
                 for (int i = 0; i < per; i++) fw[c * per + i] = w[c * per + i] * scale;
             }
-            conv.Inputs[1] = AddInit(init, conv.Inputs[1] + "__bn_w", wt.Dims, fw).Name;
+            if (!inPlace) conv.Inputs[1] = AddInit(init, conv.Inputs[1] + "__bn_w", wt.Dims, fw).Name;
             string bName = AddInit(init, (conv.Name.Length == 0 ? conv.Outputs[0] : conv.Name) + "__bn_b", [oc], fb).Name;
             if (conv.Inputs.Count == 2) conv.Inputs.Add(bName); else conv.Inputs[2] = bName;
             conv.Outputs[0] = bn.Outputs[0];

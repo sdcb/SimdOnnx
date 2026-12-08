@@ -97,17 +97,20 @@ internal sealed unsafe class InferenceSession : IDisposable
     private AttnView AttnViewOf(int valueId, int[] dims, int fix, int fixIndex)
     {
         CValue v = _plan.Values[valueId];
-        int[] l = v.Layout ?? Layout.Identity(v.Shape.Length), ps = v.PhysShape;
-        long Stride(int axis)
-        {
-            long st = 1;
-            for (int j = ps.Length - 1; j >= 0 && l[j] != axis; j--)
-                st = j == ps.Length - 1 && v.RowStride > 0 ? v.RowStride : st * ps[j];   // strided slice: pixels RowStride apart
-            return st;
-        }
-        long S(int j) => dims[j] < 0 ? 0 : Stride(dims[j]);
-        float* p = Arena + _offsets[v.Buf] + (v.RowStride > 0 ? v.ViewOffset : 0) + (fix < 0 ? 0 : fixIndex * Stride(fix));
+        long S(int j) => dims[j] < 0 ? 0 : AxisStride(v, dims[j]);
+        float* p = Arena + _offsets[v.Buf] + (v.RowStride > 0 ? v.ViewOffset : 0) + (fix < 0 ? 0 : fixIndex * AxisStride(v, fix));
         return new AttnView(p, S(0), S(1), S(2), S(3));
+    }
+
+    /// <summary>Element stride of logical <paramref name="axis"/> in <paramref name="v"/>'s storage (any layout; a
+    /// strided channel slice keeps its pixels <see cref="CValue.RowStride"/> apart).</summary>
+    internal static long AxisStride(CValue v, int axis)
+    {
+        int[] l = v.Layout ?? Layout.Identity(v.Shape.Length), ps = v.PhysShape;
+        long st = 1;
+        for (int j = ps.Length - 1; j >= 0 && l[j] != axis; j--)
+            st = j == ps.Length - 1 && v.RowStride > 0 ? v.RowStride : st * ps[j];
+        return st;
     }
 
     private static readonly int[] s_attnOut4 = [0, 1, 2, 3], s_attnOut3 = [-1, 0, 1, 2];
@@ -371,20 +374,7 @@ internal sealed unsafe class InferenceSession : IDisposable
             case ExecOp.Copy:
                 GetIn(n.In[0]).CopyTo(GetSpan(n.Out[0]));
                 break;
-            case ExecOp.GridSample:
-            {
-                CValue x = values[n.In[0]], o = values[n.Out[0]];
-                int[] id4 = Layout.Identity(4);
-                bool nhwc = Layout.Equivalent(x.Shape, x.Layout ?? id4, Layout.Nhwc);
-                if (!Layout.Equivalent(o.Shape, o.Layout ?? id4, nhwc ? Layout.Nhwc : id4))
-                    throw new NotSupportedException($"GridSample '{n.Name}': input / output storage orders differ.");
-                if (values[n.In[1]].Layout is { } lg && !Layout.Equivalent(values[n.In[1]].Shape, lg, Layout.Identity(4)))
-                    throw new NotSupportedException($"GridSample '{n.Name}': permuted grid.");
-                int[] s = x.Shape;
-                Sample.GridSample(GetIn(n.In[0]), s[0], s[1], s[2], s[3], GetIn(n.In[1]),
-                    GetSpan(n.Out[0]), o.Shape[2], o.Shape[3], (GridSampleP)n.P!, nhwc);
-                break;
-            }
+            case ExecOp.GridSample: RunGridSample(n); break;
             case ExecOp.SpaceToBatch or ExecOp.BatchToSpace:
             {
                 bool toBatch = n.Op == ExecOp.SpaceToBatch;
@@ -482,6 +472,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                 int nb = i[0];
                 if (p.Pool is not null)
                 {
+                    if (p.PostAdd >= 0) throw new NotSupportedException($"Conv '{n.Name}': a post-activation residual with a fused pool.");
                     for (int b = 0; b < nb; b++)
                         Nhwc.ConvPool(Img(n.In[0], b, nb), i[1], i[2], i[3], ImgOut(n.Out[0], b, nb), o[1], o[2], o[3],
                             p, (NhwcConvPlan)p.KernelPlan!);
@@ -490,13 +481,26 @@ internal sealed unsafe class InferenceSession : IDisposable
                 int ldo = values[n.Out[0]].RowStride;
                 // one call for the whole batch: kernels shard batch × rows in a single parallel region
                 ReadOnlySpan<float> addAll = p.AddValue >= 0 ? GetIn(p.AddValue) : ReadOnlySpan<float>.Empty;
+                ReadOnlySpan<float> post = p.PostAdd >= 0 ? GetIn(p.PostAdd) : ReadOnlySpan<float>.Empty;
                 if (p.ConcatIn is { } segs)
                 {
-                    ConvConcat(n, p, segs, nb * o[1] * o[2], o[3], addAll);
+                    ConvConcat(n, p, segs, nb * o[1] * o[2], o[3], addAll, post);
+                    return true;
+                }
+                var kp = (NhwcConvPlan)p.KernelPlan!;
+                if (!post.IsEmpty)
+                {
+                    // the 1x1 GEMM sums the residual per finished block; any other path adds it after the conv
+                    if (ldo <= 0 && Nhwc.GemmSched && !kp.Depthwise && kp.WinoU is null
+                        && p.Kernel is [1, 1] && p.Strides is [1, 1] && p.Pads.All(x => x == 0)
+                        && GemmSchedule.TryRun(GetIn(n.In[0]), nb * i[1] * i[2], i[3], GetSpan(n.Out[0]), o[3], kp, addAll, p.Act, post))
+                        return true;
+                    Nhwc.Conv(GetIn(n.In[0]), i[1], i[2], i[3], GetSpan(n.Out[0]), o[1], o[2], o[3], p, kp, addAll, nb, ldo);
+                    AddPost(n.Out[0], post);
                     return true;
                 }
                 Nhwc.Conv(GetIn(n.In[0]), i[1], i[2], i[3], GetSpan(n.Out[0]), o[1], o[2], o[3],
-                    p, (NhwcConvPlan)p.KernelPlan!, addAll, nb, ldo);
+                    p, kp, addAll, nb, ldo);
                 return true;
             }
             case ExecOp.MaxPool:
@@ -585,6 +589,64 @@ internal sealed unsafe class InferenceSession : IDisposable
     }
 
     /// <summary>
+    /// GridSample. Channels-last output: the input and grid are read through their strides (see
+    /// <see cref="LayoutPlanner"/>, CPU plans accept any input storage with C innermost and H right outside W,
+    /// and any grid storage with Wo, 2 innermost), so the value relayouts in front of deformable attention go.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private void RunGridSample(ExecNode n)
+    {
+        CValue[] values = _plan.Values;
+        CValue x = values[n.In[0]], g = values[n.In[1]], o = values[n.Out[0]];
+        int[] id4 = Layout.Identity(4), s = x.Shape;
+        var p = (GridSampleP)n.P!;
+        int ho = o.Shape[2], wo = o.Shape[3];
+        if (!Layout.Equivalent(o.Shape, o.Layout ?? id4, Layout.Nhwc) || o.RowStride > 0)
+        {
+            if (!Layout.Equivalent(o.Shape, o.Layout ?? id4, id4) || !Layout.Equivalent(s, x.Layout ?? id4, id4)
+                || !Layout.Equivalent(g.Shape, g.Layout ?? id4, id4) || x.RowStride > 0 || g.RowStride > 0)
+                throw new NotSupportedException($"GridSample '{n.Name}': input / output storage orders differ.");
+            Sample.GridSample(GetIn(n.In[0]), s[0], s[1], s[2], s[3], GetIn(n.In[1]), GetSpan(n.Out[0]), ho, wo, p, false);
+            return;
+        }
+        if (!GridSampleStrides(x, g, out long sb, out long sp, out long gsb, out long gsr))
+            throw new NotSupportedException($"GridSample '{n.Name}': unsupported input / grid storage.");
+        ReadOnlySpan<float> xs = GetIn(n.In[0]), gs = GetIn(n.In[1]);
+        Span<float> ds = GetSpan(n.Out[0]);
+        int nb = s[0], c = s[1], h = s[2], w = s[3];
+        long xEnd = (nb - 1) * sb + ((long)h * w - 1) * sp + c, gEnd = (nb - 1) * gsb + (ho - 1) * gsr + (long)wo * 2;
+        if (xs.Length < xEnd || gs.Length < gEnd || ds.Length < (long)nb * ho * wo * c)
+            throw new ArgumentException($"GridSample '{n.Name}': buffer too small.");
+        fixed (float* xp = xs, gp = gs, dp = ds)
+            Sample.GridSampleNhwc(xp, sb, sp, nb, c, h, w, gp, gsb, gsr, dp, ho, wo, p);
+    }
+
+    /// <summary>GridSample strides (elements): input batch / pixel (C contiguous, rows w pixels apart), grid batch /
+    /// row ((x, y) pairs contiguous along Wo). False when the storage does not have that form.</summary>
+    internal static bool GridSampleStrides(CValue x, CValue g, out long sb, out long sp, out long gsb, out long gsr)
+    {
+        gsb = gsr = 0;
+        return GridInputStrides(x, out sb, out sp) && GridStrides(g, out gsb, out gsr);
+    }
+
+    internal static bool GridInputStrides(CValue x, out long sb, out long sp)
+    {
+        int[] s = x.Shape;
+        sb = AxisStride(x, 0);
+        long sc = AxisStride(x, 1), sh = AxisStride(x, 2), sw = AxisStride(x, 3);
+        sp = s[3] > 1 ? sw : sh;
+        return s.Length == 4 && (s[1] == 1 || sc == 1) && (s[2] == 1 || s[3] == 1 || sh == s[3] * sw) && (s[2] * s[3] == 1 || sp >= s[1]);
+    }
+
+    internal static bool GridStrides(CValue g, out long gsb, out long gsr)
+    {
+        int[] s = g.Shape;
+        gsb = AxisStride(g, 0);
+        gsr = AxisStride(g, 1);
+        return s.Length == 4 && s[3] == 2 && AxisStride(g, 3) == 1 && (s[2] == 1 || AxisStride(g, 2) == 2);
+    }
+
+    /// <summary>
     /// Concat along a physical axis: per outer row, each input's row (count elements) in input order. Inputs
     /// planned in place inside the output (<see cref="ConcatP.InPlace"/>) are skipped. No allocation per run.
     /// </summary>
@@ -640,13 +702,21 @@ internal sealed unsafe class InferenceSession : IDisposable
         }
     }
 
+    /// <summary>out += post (dense, same shape): a <see cref="ConvP.PostAdd"/> residual the conv kernel did not sum.</summary>
+    private void AddPost(int outValue, ReadOnlySpan<float> post)
+    {
+        Span<float> d = GetSpan(outValue);
+        int[] shape = [d.Length];
+        Ops.Elementwise(d, shape, post, shape, d, shape, EwOp.Add);
+    }
+
     /// <summary>
     /// 1x1 conv over a channel concat that was never materialized (<see cref="ConvP.ConcatIn"/>): the GEMM reads
     /// its K blocks from the inputs in place; without a segmented GEMM on this tier (or with the scheduler
     /// switched off) the concat is gathered into scratch and the conv runs as usual.
     /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    private void ConvConcat(ExecNode n, ConvP p, int[] segs, int m, int oc, ReadOnlySpan<float> add)
+    private void ConvConcat(ExecNode n, ConvP p, int[] segs, int m, int oc, ReadOnlySpan<float> add, ReadOnlySpan<float> post = default)
     {
         CValue[] values = _plan.Values;
         var kp = (NhwcConvPlan)p.KernelPlan!;
@@ -664,7 +734,7 @@ internal sealed unsafe class InferenceSession : IDisposable
             k += sk[s];
         }
         Span<float> dst = GetSpan(n.Out[0]);
-        if (arena && GemmSchedule.TryRunSegments(sa, sk, ns, m, dst, oc, kp, add, p.Act)) return;
+        if (arena && GemmSchedule.TryRunSegments(sa, sk, ns, m, dst, oc, kp, add, p.Act, post)) return;
         float[] a = System.Buffers.ArrayPool<float>.Shared.Rent(checked(m * k));
         try
         {
@@ -678,6 +748,7 @@ internal sealed unsafe class InferenceSession : IDisposable
             Nhwc.Conv(a.AsSpan(0, m * k), o[1], o[2], k, dst, o[1], o[2], oc, p, kp, add, o[0]);
         }
         finally { System.Buffers.ArrayPool<float>.Shared.Return(a); }
+        if (!post.IsEmpty) AddPost(n.Out[0], post);
     }
 
     /// <summary>[N, H, W, C] of a rank-4 logical NCHW value. The layout pass guarantees NHWC-equivalent
@@ -761,12 +832,12 @@ internal sealed unsafe class InferenceSession : IDisposable
         bool go = p.MaxTrips != 0;
         while (go && (p.TripCount < 0 || trips < p.TripCount))
         {
-            Dictionary<string, ConstTensor> env = p.IterationEnv(trips, hc);
-            bool cont = p.HostContinues(env);
+            LoopP.HostTrip ht = p.Trip(trips, hc);
+            bool cont = ht.Continues;
             if (body is not null)
             {
                 for (int k = 0; k < p.HostInputs.Length; k++)
-                    WriteHost(env[p.HostInputs[k]], body.GetInput(p.DeviceCarried + p.OuterRefs + k));
+                    WriteHost(ht.Inputs[k], body.GetInput(p.DeviceCarried + p.OuterRefs + k));
                 body.Run();
                 if (p.CondOutput >= 0 && body.GetOutput(p.CondOutput)[0] == 0) cont = false;
                 for (int j = 0; j < p.DeviceCarried; j++) body.GetOutput(o0 + j).CopyTo(body.GetInput(j));
@@ -777,7 +848,7 @@ internal sealed unsafe class InferenceSession : IDisposable
                         row.CopyTo(GetSpan(n.Out[k]).Slice(checked((int)(trips * row.Length))));
                     }
             }
-            hc = p.Next(env);
+            hc = ht.Next;
             trips++;
             go = cont;
         }

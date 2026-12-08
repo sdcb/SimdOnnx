@@ -174,7 +174,7 @@ internal static partial class GraphCompiler
                     return w.In.Length == 1 && IsNhwcStorage(values[w.In[0]]);
                 case ExecOp.Conv when w.P is ConvP p:
                 {
-                    if (p.AddValue >= 0 || p.ConcatIn is not null || w.In.Length != 2 || !IsNhwcStorage(values[w.In[0]])) return false;
+                    if (p.AddValue >= 0 || p.PostAdd >= 0 || p.ConcatIn is not null || w.In.Length != 2 || !IsNhwcStorage(values[w.In[0]])) return false;
                     int[] ws = values[w.In[1]].Shape;
                     return ws.Length == 4 && values[w.In[1]].Floats is not null && Nhwc.StridedConvPath(p);
                 }

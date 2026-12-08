@@ -107,7 +107,9 @@ internal static unsafe partial class Nhwc
     };
 
     // ======================== weight packing ========================
-    public static NhwcConvPlan Pack(ReadOnlySpan<float> w, int[] wShape, ReadOnlySpan<float> bias, int group, int ic)
+    // denseW false: no direct-conv panels (W empty): a conv that always runs Winograd (NhwcConvPlan.WinoU)
+    // never reads them, and they would be a quarter of its packed weights again.
+    public static NhwcConvPlan Pack(ReadOnlySpan<float> w, int[] wShape, ReadOnlySpan<float> bias, int group, int ic, bool denseW = true)
     {
         int oc = wShape[0], icg = wShape[1], taps = wShape[2] * wShape[3];
         if (group > 1)
@@ -122,8 +124,8 @@ internal static unsafe partial class Nhwc
             return new NhwcConvPlan { W = pw, Bias = pb, Depthwise = true };
         }
         int nb = (oc + Ob - 1) / Ob;
-        float[] p = new float[checked(nb * taps * ic * Ob)];
-        for (int o = 0; o < oc; o++)
+        float[] p = denseW ? new float[checked(nb * taps * ic * Ob)] : [];
+        for (int o = 0; o < oc && denseW; o++)
             for (int c = 0; c < ic; c++)
                 for (int t = 0; t < taps; t++)
                     p[(((o / Ob) * taps + t) * ic + c) * Ob + o % Ob] = w[(o * ic + c) * taps + t];
@@ -230,6 +232,7 @@ internal static unsafe partial class Nhwc
             WinogradConv(src, ih, iw, ic, dst, oh, ow, oc, p, kp, add);
             return;
         }
+        if (kp.W.Length == 0) throw new InvalidOperationException("Conv: the plan has no direct-conv weights.");
         if (UseSse && !kp.Depthwise && p.Kernel is [1, 1] && p.Strides is [1, 1] && p.Pads.All(x => x == 0))
         {
             Conv1x1Sse(src, batch * oh * ow, ic, dst, oc, kp, add, p.Act);
@@ -930,10 +933,13 @@ internal static unsafe partial class Nhwc
             if (UseAvx512 && c % 16 == 0) { MaxPool512(sp, iw, c, dp, oh, ow, kh, kw, rm, cm, relu, ldo); return; }
             For(oh, (long)oh * ow * c * kh * kw, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (y) =>
             {
+                // taps gathered first, then one pass per vector: every output stored once (the same max order as
+                // folding tap after tap into the output)
+                float** taps = stackalloc float*[kh * kw];
                 for (int x = 0; x < ow; x++)
                 {
                     float* o = dp + ((long)y * ow + x) * ldo;
-                    bool any = false;
+                    int nt = 0;
                     for (int ky = 0; ky < kh; ky++)
                     {
                         int r = rm[y * kh + ky];
@@ -941,18 +947,24 @@ internal static unsafe partial class Nhwc
                         for (int kx = 0; kx < kw; kx++)
                         {
                             int cc = cm[x * kw + kx];
-                            if (cc < 0) continue;
-                            float* s = sp + ((long)r * iw + cc) * c;
-                            if (!any) { Copy(s, o, c); any = true; continue; }
-                            int ch = 0;
-                            for (; ch + VL <= c; ch += VL)
-                                Simd.VectorStore(o + ch, Vector.Max(Simd.VectorLoad(o + ch), Simd.VectorLoad(s + ch)));
-                            for (; ch < c; ch++) o[ch] = MathF.Max(o[ch], s[ch]);
+                            if (cc >= 0) taps[nt++] = sp + ((long)r * iw + cc) * c;
                         }
                     }
-                    if (!any) Fill(o, c, 0f);
-                    else if (relu)
-                        for (int ch = 0; ch < c; ch++) o[ch] = MathF.Max(o[ch], 0f);
+                    if (nt == 0) { Fill(o, c, 0f); continue; }
+                    int ch = 0;
+                    for (; ch + VL <= c; ch += VL)
+                    {
+                        Vector<float> v = Simd.VectorLoad(taps[0] + ch);
+                        for (int k = 1; k < nt; k++) v = Vector.Max(v, Simd.VectorLoad(taps[k] + ch));
+                        if (relu) v = Vector.Max(v, Vector<float>.Zero);
+                        Simd.VectorStore(o + ch, v);
+                    }
+                    for (; ch < c; ch++)
+                    {
+                        float m = taps[0][ch];
+                        for (int k = 1; k < nt; k++) m = MathF.Max(m, taps[k][ch]);
+                        o[ch] = relu ? MathF.Max(m, 0f) : m;
+                    }
                 }
             });
         }

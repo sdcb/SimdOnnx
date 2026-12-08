@@ -9,9 +9,11 @@ namespace Sdcb.SimdOnnx.Kernels;
 /// Segmented A (<see cref="Segs"/> &gt; 0, <see cref="A"/> null): A = [A_0 | A_1 | ...] along K, segment s
 /// dense [M, SegK[s]] at SegA[s] — a channel concat read in place (<see cref="ConvP.ConcatIn"/>).</summary>
 internal readonly unsafe struct GemmArgs(float* a, int m, int k, float* w, float* bias, int nb,
-    float* dst, int n, float* add, ActivationKind act, float** segA = null, int* segK = null, int segs = 0)
+    float* dst, int n, float* add, ActivationKind act, float** segA = null, int* segK = null, int segs = 0, float* post = null)
 {
     public readonly float* A = a, W = w, Bias = bias, Dst = dst, Add = add;
+    /// <summary>Null, or [M, N] summed after the activation (<see cref="ConvP.PostAdd"/>), per finished M sub-block.</summary>
+    public readonly float* Post = post;
     public readonly int M = m, K = k, Nb = nb, N = n;
     public readonly ActivationKind Act = act;
     public readonly float** SegA = segA;
@@ -168,7 +170,7 @@ internal static unsafe class GemmSchedule
     /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static bool TryRunSegments(float** segA, int* segK, int segs, int m, Span<float> dst, int n,
-        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
+        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, ReadOnlySpan<float> post = default)
     {
         if (!SegmentsSupported || m <= 0 || segs <= 0) return false;
         int k = 0;
@@ -177,10 +179,13 @@ internal static unsafe class GemmSchedule
             if (segK[s] <= 0) return false;
             k += segK[s];
         }
-        fixed (float* dp = dst, adp = add, wp = kp.W, bp = kp.Bias)
+        if (!post.IsEmpty && post.Length < (long)m * n) return false;
+        fixed (float* dp = dst, adp = add, wp = kp.W, bp = kp.Bias, pp = post)
         {
             for (int s = 0; s < segs; s++) if (segA[s] == dp) return false;
-            var g = new GemmArgs(null, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act, segA, segK, segs);
+            if (!post.IsEmpty && pp == dp) return false;
+            var g = new GemmArgs(null, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act, segA, segK, segs,
+                post.IsEmpty ? null : pp);
             var plan = new Plan(Current, m, k, kp.Blocks, n, Par.Threads, segK, segs);
             if (plan.Tasks == 1) RunTask(g, plan, 0, 0);
             else Par.For(0, plan.Tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) => RunTask(g, plan, t / plan.Gn, t % plan.Gn));
@@ -191,22 +196,24 @@ internal static unsafe class GemmSchedule
     /// <summary>Runs dst = act(a·W + bias (+ add)) when a SIMD tier is active; false = caller's fallback.</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static bool TryRun(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
-        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
+        NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, ReadOnlySpan<float> post = default)
     {
         if (Current == Tier.None || m <= 0) return false;
-        fixed (float* ap = a, dp = dst, adp = add, wp = kp.W, bp = kp.Bias)
-            return TryRunRaw(ap, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act);
+        if (!post.IsEmpty && post.Length < (long)m * n) return false;
+        fixed (float* ap = a, dp = dst, adp = add, wp = kp.W, bp = kp.Bias, pp = post)
+            return TryRunRaw(ap, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act, post.IsEmpty ? null : pp);
     }
 
     /// <summary><see cref="TryRun"/> over raw operands: <paramref name="w"/> packed [nb][K][16], <paramref name="bias"/> nb·16 floats,
     /// <paramref name="add"/> null or [M, N].</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    internal static bool TryRunRaw(float* a, int m, int k, float* w, float* bias, int nb, float* dst, int n, float* add, ActivationKind act)
+    internal static bool TryRunRaw(float* a, int m, int k, float* w, float* bias, int nb, float* dst, int n, float* add, ActivationKind act,
+        float* post = null)
     {
         Tier tier = Current;
         if (tier == Tier.None || m <= 0) return false;
-        if (a == dst) return false;   // never in place (inputs of other N units would be overwritten)
-        var g = new GemmArgs(a, m, k, w, bias, nb, dst, n, add, act);
+        if (a == dst || (post != null && post == dst)) return false;   // never in place (inputs of other N units would be overwritten)
+        var g = new GemmArgs(a, m, k, w, bias, nb, dst, n, add, act, post: post);
         var plan = new Plan(tier, m, k, nb, n, Par.Threads);
         if (plan.Tasks == 1) RunTask(g, plan, 0, 0);
         else Par.For(0, plan.Tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) => RunTask(g, plan, t / plan.Gn, t % plan.Gn));
@@ -228,6 +235,7 @@ internal static unsafe class GemmSchedule
                     int k0 = kb * p.Kc, kl = Math.Min(p.Kc, g.K - k0);
                     Units(g, p, ms, me, u0, u1, k0, kl, kb == 0, kb == p.Nk - 1, g.A + k0, g.K);
                 }
+                if (g.Post != null) PostBlock(g, p, ms, me, u0, u1);
                 continue;
             }
             // segmented A: K blocks within each segment (row stride = the segment's width)
@@ -241,6 +249,29 @@ internal static unsafe class GemmSchedule
                     Units(g, p, ms, me, u0, u1, ks0 + c0, kl, kb == 0, kb == p.Nk - 1, g.SegA[s] + c0, ks);
                 }
             }
+            if (g.Post != null) PostBlock(g, p, ms, me, u0, u1);
+        }
+    }
+
+    /// <summary>
+    /// dst += post over the finished block: tiles [ms, me) × units [u0, u1) (every K block done, activation applied).
+    /// The block was just written (L2-resident by construction), so the residual costs one read of post instead of
+    /// a separate pass over dst. The same single fp32 add per element as a separate Add node: bit-identical.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private static void PostBlock(in GemmArgs g, in Plan p, int ms, int me, int u0, int u1)
+    {
+        int r0 = ms * p.Mr, r1 = Math.Min(g.M, me * p.Mr);
+        int c0 = u0 * p.U * Nhwc.Ob, c1 = Math.Min(g.N, u1 * p.U * Nhwc.Ob), w = c1 - c0, vl = System.Numerics.Vector<float>.Count;
+        for (int r = r0; r < r1; r++)
+        {
+            float* d = g.Dst + (long)r * g.N + c0, s = g.Post + (long)r * g.N + c0;
+            int i = 0;
+            if (System.Numerics.Vector.IsHardwareAccelerated)
+                for (; i + vl <= w; i += vl)
+                    Unsafe.WriteUnaligned(d + i, Unsafe.ReadUnaligned<System.Numerics.Vector<float>>(d + i)
+                        + Unsafe.ReadUnaligned<System.Numerics.Vector<float>>(s + i));
+            for (; i < w; i++) d[i] += s[i];
         }
     }
 
