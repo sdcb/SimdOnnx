@@ -712,8 +712,10 @@ internal unsafe sealed class VkDevice : IDisposable
         return set;
     }
 
+    /// <summary>A set from the device-level descriptor pool (caller holds <see cref="Sync"/>).</summary>
     public IntPtr NewDescriptorSet(IntPtr setLayout)
     {
+        AssertSync();
         IntPtr set;
         Vk.VkDescriptorSetAllocateInfo ai = new()
         {
@@ -818,8 +820,16 @@ internal unsafe sealed class VkDevice : IDisposable
         Vk.vkUpdateDescriptorSets(Device, 1, &w, 0, null);
     }
 
+    /// <summary>
+    /// A command buffer from the device-level pool. Command pools are externally synchronized and that
+    /// covers recording into any of their buffers (vkBegin/vkCmd*/vkEnd), not just allocate / free: the
+    /// caller holds <see cref="Sync"/> from allocation through recording, and again to free. Anything
+    /// recorded outside that lock (sessions, loops, runners, tests) takes a private pool instead
+    /// (<see cref="NewCommandPool"/>).
+    /// </summary>
     public IntPtr NewCommandBuffer()
     {
+        AssertSync();
         Vk.VkCommandBufferAllocateInfo ai = new()
         {
             SType = VkConst.StCommandBufferAllocateInfo,
@@ -832,7 +842,16 @@ internal unsafe sealed class VkDevice : IDisposable
 
     public void FreeCommandBuffer(IntPtr cmd)
     {
+        AssertSync();
         if (cmd != IntPtr.Zero) Vk.vkFreeCommandBuffers(Device, _commandPool, 1, &cmd);
+    }
+
+    /// <summary>The device-level command / descriptor pools are shared by every thread: a use without
+    /// <see cref="Sync"/> races other threads' recording (seen as GPU faults / device loss on RDNA).</summary>
+    private void AssertSync()
+    {
+        if (!Monitor.IsEntered(Sync))
+            throw new InvalidOperationException("Vulkan: the device-level command / descriptor pool is used without holding VkDevice.Sync.");
     }
 
     /// <summary>Private resettable command pool (command pools are externally synchronized:

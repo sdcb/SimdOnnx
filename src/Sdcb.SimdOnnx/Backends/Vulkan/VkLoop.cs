@@ -98,8 +98,8 @@ internal sealed unsafe class VkLoopExec
                 else data.CopyTo(new Span<float>(mb + at * 4, data.Length));
                 at += data.Length;
             }
-            _entryStage.Unmap();
             _entryStage.Flush(0, (ulong)constElems * (ulong)_es);
+            _entryStage.Unmap();
         }
         _copyPipe = _dev.GetPipeline(_bodyGraph.F16 ? "loopcopy_h" : "loopcopy", 3, 16);
         _gatePipe = _dev.GetPipeline(_bodyGraph.F16 ? "loopgate_h" : "loopgate", 2, 8);
@@ -108,13 +108,9 @@ internal sealed unsafe class VkLoopExec
         for (int i = 0; i < _bodyBinds.Length; i++)
             _bodyBinds[i] = _bodyGraph.Dispatches[i].Binds.Select(ResolveBody).ToArray();
         _batches = new IntPtr?[(_trips + _batch - 1) / _batch];
-        Monitor.Enter(_dev.Sync);
-        try
-        {
-            _entry = RecordEntry();
-            _exit = RecordExit();
-        }
-        finally { Monitor.Exit(_dev.Sync); }
+        // command buffers come from the session's private pool (recorded on the session's thread)
+        _entry = RecordEntry();
+        _exit = RecordExit();
     }
 
     private int HostFinalElems()
@@ -137,7 +133,8 @@ internal sealed unsafe class VkLoopExec
             SType = VkConst.StMemoryBarrier,
             SrcAccessMask = VkConst.AccessShaderWrite | VkConst.AccessTransferWrite, DstAccessMask = VkConst.AccessShaderRead,
         };
-        Vk.vkCmdPipelineBarrier(cmd, VkConst.PipelineStageComputeShader, VkConst.PipelineStageComputeShader, 0, 1, &mb, 0, null, 0, null);
+        // the source scope covers the transfer stage too: the session's stage-in copy is a transfer write
+        Vk.vkCmdPipelineBarrier(cmd, VkConst.PipelineStageComputeShader | VkConst.PipelineStageTransfer, VkConst.PipelineStageComputeShader, 0, 1, &mb, 0, null, 0, null);
     }
 
     private static ulong baseOf(ulong elem, int es, out uint rel)
@@ -217,7 +214,7 @@ internal sealed unsafe class VkLoopExec
 
     private IntPtr RecordEntry()
     {
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = _s.NewCommandBuffer();
         Begin(_dev, cmd);
         // carried inits, then the loop-invariant outer values, into the body's input slots
         int[] bodyIns = _body.Inputs;
@@ -234,7 +231,7 @@ internal sealed unsafe class VkLoopExec
 
     private IntPtr RecordExit()
     {
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = _s.NewCommandBuffer();
         Begin(_dev, cmd);
         int fi = 0;
         for (int k = 0; k < _p.Outs.Length; k++)
@@ -261,7 +258,7 @@ internal sealed unsafe class VkLoopExec
 
     private IntPtr RecordBatch(int b)
     {
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = _s.NewCommandBuffer();
         Begin(_dev, cmd);
         int t0 = b * _batch, t1 = Math.Min(_trips, t0 + _batch);
         uint condRel = 0;
@@ -331,8 +328,8 @@ internal sealed unsafe class VkLoopExec
                 }
                 else row.CopyTo(new Span<float>(dst + t * _hostPerTrip * 4, row.Length));
             }
-            _hostIn.Unmap();
             _hostIn.Flush(0, bytes);
+            _hostIn.Unmap();
         }
         _dev.Submit(_entry, _s.Fence);
         _dev.WaitFence(_s.Fence);
@@ -340,7 +337,7 @@ internal sealed unsafe class VkLoopExec
         for (int b = 0; b < _batches.Length; b++)
         {
             IntPtr cmd;
-            lock (_dev.Sync) cmd = _batches[b] ??= RecordBatch(b);   // the command pool is device-shared
+            cmd = _batches[b] ??= RecordBatch(b);   // the session's pool: recorded on the running thread
             _dev.Submit(cmd, _s.Fence);
             _dev.WaitFence(_s.Fence);
             _state.Invalidate(0, 8);
@@ -367,28 +364,21 @@ internal sealed unsafe class VkLoopExec
             else data.CopyTo(new Span<float>(fb + fo * 4, data.Length));
             fo += data.Length;
         }
-        _hostFinal.Unmap();
         _hostFinal.Flush(0, (ulong)Math.Max(1, fo) * (ulong)_es);
+        _hostFinal.Unmap();
         _dev.Submit(_exit, _s.Fence);
         _dev.WaitFence(_s.Fence);
     }
 
     internal void Dispose()
     {
-        lock (_dev.Sync)
-        {
-            for (int b = 0; b < _batches.Length; b++)
-                if (_batches[b] is { } c) _dev.FreeCommandBuffer(c);
-            _dev.FreeCommandBuffer(_entry);
-            _dev.FreeCommandBuffer(_exit);
-        }
+        // the command buffers go with the session's pool
         _state.Unmap();
         _arena.Free();
         _state.Free();
         _hostIn.Free();
         _hostFinal.Free();
-        _entryStage.Unmap();
-        _entryStage.Free();
+        _entryStage.Free();   // unmapped right after staging (never mapped without loop constants)
         _bodyGraph.Release();
     }
 }

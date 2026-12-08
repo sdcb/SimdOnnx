@@ -178,7 +178,9 @@ public unsafe class VkKernelTests
         VkBuffer ob = dev.NewStorageBuffer((ulong)cpu.Length * 2 + 16, true, preferHost: true);
         bufs.Add(ob);
         VkPipeline pipe = dev.GetCoopPipeline(shader, 5, 60, lite ? true : null);
-        IntPtr cmd = dev.NewCommandBuffer();
+        // a private pool: recording into the device-level pool races the other test classes' sessions
+        IntPtr pool = dev.NewCommandPool();
+        IntPtr cmd = dev.AllocateCommandBuffer(pool);
         IntPtr fence = dev.NewFence();
         var begin = new Vk.VkCommandBufferBeginInfo { SType = VkConst.StCommandBufferBeginInfo };
         Vk.Check(Vk.vkBeginCommandBuffer(cmd, &begin), "begin");
@@ -186,7 +188,7 @@ public unsafe class VkKernelTests
             (m + 127) / 128, ((uint)oc + bn - 1) / bn);
         Vk.Check(Vk.vkEndCommandBuffer(cmd), "end");
         dev.Submit(cmd, fence); dev.WaitFence(fence);
-        dev.DestroyFence(fence); dev.FreeCommandBuffer(cmd);
+        dev.DestroyFence(fence); dev.DestroyCommandPool(pool);
         Half[] gh = new Half[cpu.Length];
         fixed (Half* gp = gh) dev.Download(ob, gp, (ulong)gh.Length * 2);
         foreach (VkBuffer bb in bufs) bb.Free();
@@ -252,14 +254,16 @@ public unsafe class VkKernelTests
         VkBuffer ob = dev.NewStorageBuffer((ulong)outLen * 4, true, preferHost: true);
         bufs.Add(ob);
         VkPipeline pipe = dev.GetPipeline(shader, bufs.Count, pc.Length);
-        IntPtr cmd = dev.NewCommandBuffer();
+        // a private pool: recording into the device-level pool races the other test classes' sessions
+        IntPtr pool = dev.NewCommandPool();
+        IntPtr cmd = dev.AllocateCommandBuffer(pool);
         IntPtr fence = dev.NewFence();
         var begin = new Vk.VkCommandBufferBeginInfo { SType = VkConst.StCommandBufferBeginInfo };
         Vk.Check(Vk.vkBeginCommandBuffer(cmd, &begin), "begin");
         VkInferenceSession.RecordOne(dev, cmd, pipe, bufs.Select(bb => (bb, 0UL, bb.Size)).ToArray(), pc, gx, 1);
         Vk.Check(Vk.vkEndCommandBuffer(cmd), "end");
         dev.Submit(cmd, fence); dev.WaitFence(fence);
-        dev.DestroyFence(fence); dev.FreeCommandBuffer(cmd);
+        dev.DestroyFence(fence); dev.DestroyCommandPool(pool);
         float[] got = new float[outLen];
         fixed (float* gp = got) dev.Download(ob, gp, (ulong)outLen * 4);
         foreach (VkBuffer bb in bufs) bb.Free();

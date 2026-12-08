@@ -73,6 +73,9 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     private readonly VkSessionBuffers? _shared;   // borrowed buffers (not owned / not freed)
     private readonly int _sharedGen;
     private readonly IntPtr _cmd, _fence;
+    // private command pool: every command buffer of the session (and of its loops) is recorded on the
+    // session's thread, so it must not share the device-level pool other threads record into
+    private readonly IntPtr _pool;
     private List<(IntPtr Cmd, VkLoopExec? Loop)>? _steps;   // plans with loops: dispatch segments around the loops
     internal IntPtr Fence => _fence;
     internal VkDevice Device => _dev;
@@ -122,9 +125,12 @@ internal sealed unsafe class VkInferenceSession : IDisposable
             _stageOutMap = (float*)_stageOut.Map();
         }
         _fence = dev.NewFence();
+        _pool = dev.NewCommandPool();
 
-        // command pool / descriptor pool are externally synchronized (sessions are built concurrently)
-        Monitor.Enter(dev.Sync);
+        // the device-level descriptor pool (no push descriptors) is externally synchronized: sessions are
+        // built concurrently; with push descriptors recording only touches the session's own pool
+        bool locked = !dev.PushDescriptors;
+        if (locked) Monitor.Enter(dev.Sync);
         try
         {
         if (!dev.PushDescriptors)
@@ -144,11 +150,19 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         }
         else _descSets = [];
 
-        _cmd = plan.Nodes.Any(n => n.Op == ExecOp.Loop) ? IntPtr.Zero : dev.NewCommandBuffer();
+        _cmd = plan.Nodes.Any(n => n.Op == ExecOp.Loop) ? IntPtr.Zero : NewCommandBuffer();
         if (_cmd == IntPtr.Zero) RecordSegments();
         else Record();
         }
-        finally { Monitor.Exit(dev.Sync); }
+        finally { if (locked) Monitor.Exit(dev.Sync); }
+    }
+
+    /// <summary>A primary command buffer from the session's own pool (record it on the session's thread).</summary>
+    internal IntPtr NewCommandBuffer() => _dev.AllocateCommandBuffer(_pool);
+
+    private void FreeCommandBuffer(IntPtr cmd)
+    {
+        if (cmd != IntPtr.Zero) Vk.vkFreeCommandBuffers(_dev.Device, _pool, 1, &cmd);
     }
 
     internal VkBuffer ResolveBuf(VkBind b) => Resolve(b).buf;
@@ -328,7 +342,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     /// <summary>One command buffer: (stage-in,) dispatches [from, to), (stage-out).</summary>
     private IntPtr RecordRange(int from, int to, bool first, bool last)
     {
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = NewCommandBuffer();
         var begin = new Vk.VkCommandBufferBeginInfo { SType = VkConst.StCommandBufferBeginInfo };
         Vk.Check(Vk.vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer");
         if (first) RecordStageIn(cmd);
@@ -466,7 +480,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     /// <summary>Debug/test: record a single dispatch list slice and run it.</summary>
     internal void DebugRunRange(int dStart, int dCount)
     {
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = NewCommandBuffer();
         IntPtr fence = _dev.NewFence();
         var begin = new Vk.VkCommandBufferBeginInfo { SType = VkConst.StCommandBufferBeginInfo };
         Vk.Check(Vk.vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer");
@@ -498,7 +512,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         _dev.Submit(cmd, fence);
         _dev.WaitFence(fence);
         _dev.DestroyFence(fence);
-        _dev.FreeCommandBuffer(cmd);
+        FreeCommandBuffer(cmd);
     }
 
     /// <summary>
@@ -509,7 +523,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     internal Dictionary<string, double> DebugProfile()
     {
         int n = _graph.Dispatches.Length;
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = NewCommandBuffer();
         IntPtr fence = _dev.NewFence();
         var writes = stackalloc Vk.VkWriteDescriptorSet[8];
         var infos = stackalloc Vk.VkDescriptorBufferInfo[8];
@@ -572,7 +586,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         }
         Vk.vkDestroyQueryPool(_dev.Device, pool, null);
         _dev.DestroyFence(fence);
-        _dev.FreeCommandBuffer(cmd);
+        FreeCommandBuffer(cmd);
         var agg = new Dictionary<string, double>();
         PerDispatch = new (string, double)[n];
         for (int i = 0; i < n; i++)
@@ -613,7 +627,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         float[] host = new Span<float>(_stageInMap, _inFloats).ToArray();
         ToStorage(host, _stageInMap, F16);
         _stageIn.Flush(0, InputBytes);
-        IntPtr cmd = _dev.NewCommandBuffer();
+        IntPtr cmd = NewCommandBuffer();
         IntPtr fence = _dev.NewFence();
         var begin = new Vk.VkCommandBufferBeginInfo { SType = VkConst.StCommandBufferBeginInfo };
         Vk.Check(Vk.vkBeginCommandBuffer(cmd, &begin), "vkBeginCommandBuffer");
@@ -623,7 +637,7 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         _dev.Submit(cmd, fence);
         _dev.WaitFence(fence);
         _dev.DestroyFence(fence);
-        _dev.FreeCommandBuffer(cmd);
+        FreeCommandBuffer(cmd);
         host.CopyTo(new Span<float>(_stageInMap, _inFloats));
     }
 
@@ -668,14 +682,9 @@ internal sealed unsafe class VkInferenceSession : IDisposable
     {
         _dev.DestroyFence(_fence);
         if (_steps is { } steps)
-        {
-            foreach (var (cmd, loop) in steps)
-            {
-                if (loop is not null) { loop.Dispose(); continue; }
-                lock (_dev.Sync) _dev.FreeCommandBuffer(cmd);
-            }
-        }
-        else lock (_dev.Sync) _dev.FreeCommandBuffer(_cmd);
+            foreach (var (_, loop) in steps) loop?.Dispose();
+        // frees every command buffer of the session and its loops
+        _dev.DestroyCommandPool(_pool);
         // descriptor sets live in the device pool; pool teardown frees them
         if (_shared is null)
         {
