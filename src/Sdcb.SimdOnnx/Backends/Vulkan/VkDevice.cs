@@ -105,7 +105,9 @@ internal unsafe sealed class VkDevice : IDisposable
         lock (_pipes)
         {
             if (_pipes.TryGetValue(key, out p)) return p;
-            p = NewPipeline(NewShaderModule(VkShaders.Load(name, owner)), bindings, pcBytes, PushDescriptors, requiredSubgroupSize);
+            byte[] spv = VkShaders.Load(name, owner);
+            p = NewPipeline(NewShaderModule(spv), bindings, pcBytes, PushDescriptors, requiredSubgroupSize,
+                _coopFullSubgroups && UsesCoopMat(spv));
             p.Name = name;
             p.Bindings = bindings;
             _pipes[key] = p;
@@ -265,7 +267,7 @@ internal unsafe sealed class VkDevice : IDisposable
         {
             f16q.PNext = &coopQ;
             coopQ.PNext = &vmmQ;
-            if (pinSg32 || canSg16) vmmQ.PNext = &sgcQ;
+            if (hasSgc) vmmQ.PNext = &sgcQ;   // computeFullSubgroups for the coopmat pipelines, pinning
             Vk.VkPhysicalDeviceFeatures2 fq = new() { SType = VkConst.StPhysicalDeviceFeatures2, PNext = &f16q };
             Vk.vkGetPhysicalDeviceFeatures2(d.PhysDevice, &fq);
             bool feats = f16q.ShaderFloat16 != 0 && coopQ.CooperativeMatrix != 0 && vmmQ.VulkanMemoryModel != 0;
@@ -278,6 +280,9 @@ internal unsafe sealed class VkDevice : IDisposable
         }
         else pinSg32 = false;
         bool pinSg = pinSg32 || pinSg16;
+        // coopmat SPIR-V below 1.6 needs REQUIRE_FULL_SUBGROUPS (VUID-RuntimeSpirv-OpTypeCooperativeMatrixKHR-10770),
+        // pinned or not; every coopmat workgroup is a multiple of 128 lanes
+        bool coopFull = wantCm && hasSgc && sgcQ.ComputeFullSubgroups != 0;
         // Intel GPUs without coopmat (Xe-LP iGPUs): gemm_nc keeps its 64 fp32 accumulators in registers
         // only on 8-lane subgroups (wider SIMD spills them), so NcDirect needs 8 lanes pinnable
         bool pinSg8 = false;
@@ -299,7 +304,7 @@ internal unsafe sealed class VkDevice : IDisposable
         System.Text.Encoding.ASCII.GetBytes("VK_KHR_vulkan_memory_model\0", new Span<byte>(pVmm, 32));
         System.Text.Encoding.ASCII.GetBytes("VK_EXT_subgroup_size_control\0", new Span<byte>(pSgc, 32));
         if (wantCm) { extsToEnable[nExt++] = pCm; extsToEnable[nExt++] = pF16; extsToEnable[nExt++] = pVmm; }
-        if (pinSg || pinSg8) extsToEnable[nExt++] = pSgc;
+        if (pinSg || pinSg8 || coopFull) extsToEnable[nExt++] = pSgc;
         Vk.VkPhysicalDeviceShaderFloat16Int8Features f16en = new()
         {
             SType = VkConst.StPhysicalDeviceShaderFloat16Int8Features, ShaderFloat16 = 1,
@@ -311,13 +316,15 @@ internal unsafe sealed class VkDevice : IDisposable
         Vk.VkPhysicalDeviceVulkanMemoryModelFeatures vmmEn = new()
         {
             SType = VkConst.StPhysicalDeviceVulkanMemoryModelFeatures, VulkanMemoryModel = 1,
+            // atomics default to Device scope, which the memory model only allows with this feature
+            VulkanMemoryModelDeviceScope = vmmQ.VulkanMemoryModelDeviceScope,
         };
         Vk.VkPhysicalDeviceSubgroupSizeControlFeaturesEXT sgcEn = new()
         {
-            SType = VkConst.StPhysicalDeviceSubgroupSizeControlFeaturesEXT, SubgroupSizeControl = 1,
+            SType = VkConst.StPhysicalDeviceSubgroupSizeControlFeaturesEXT, SubgroupSizeControl = sgcQ.SubgroupSizeControl,
             ComputeFullSubgroups = sgcQ.ComputeFullSubgroups,
         };
-        if (pinSg) vmmEn.PNext = &sgcEn;
+        if (pinSg || coopFull) vmmEn.PNext = &sgcEn;
         coopEn.PNext = &vmmEn;
         f16en.PNext = &coopEn;
         feat16.PNext = wantCm ? &f16en : pinSg8 ? &sgcEn : null;
@@ -344,6 +351,7 @@ internal unsafe sealed class VkDevice : IDisposable
         d.CoopM8 = pinSg16;
         d.CoopSubgroupSize = pinSg32 ? 32u : pinSg16 ? 16u : 0u;
         d._fullSubgroups = pinSg && sgcQ.ComputeFullSubgroups != 0;
+        d._coopFullSubgroups = coopFull;
         d.CoopLite = wantCm && !pinSg16 && ((hasSgc ? d.SubgroupMax : d.SubgroupSize) >= 64 || d.MaxSharedMemory < 48 * 1024)
             && Environment.GetEnvironmentVariable("GCDRNET_VK_LITE") != "0";
         Vk.vkGetDeviceQueue(d.Device, d.QueueFamily, 0, out d.Queue);
@@ -435,7 +443,7 @@ internal unsafe sealed class VkDevice : IDisposable
         return d;
     }
 
-    private bool _fullSubgroups;
+    private bool _fullSubgroups, _coopFullSubgroups;
 
     /// <summary>Runs sgprobe.comp (256 threads) with requiredSubgroupSize = <paramref name="lanes"/> and
     /// checks every invocation reports <paramref name="lanes"/>-lane subgroups, 256 / lanes per workgroup.</summary>
@@ -629,10 +637,25 @@ internal unsafe sealed class VkDevice : IDisposable
         }
     }
 
+    /// <summary>True when the SPIR-V declares the CooperativeMatrixKHR capability and is older than 1.6.</summary>
+    static bool UsesCoopMat(byte[] spv)
+    {
+        var w = System.Runtime.InteropServices.MemoryMarshal.Cast<byte, uint>(spv);
+        if (w.Length < 5 || w[1] >= 0x10600u) return false;
+        for (int i = 5; i < w.Length;)
+        {
+            uint op = w[i] & 0xffffu, n = w[i] >> 16;
+            if (op == 17u && i + 1 < w.Length && w[i + 1] == 6022u) return true;   // OpCapability CooperativeMatrixKHR
+            if (op != 17u && op != 10u && op != 11u && op != 14u && op != 15u) return false;   // past the preamble
+            i += (int)Math.Max(n, 1u);
+        }
+        return false;
+    }
+
     /// <summary>One set layout with `bindings` storage buffers (0..bindings-1) + push constants.
     /// requiredSubgroupSize != 0 pins the compute subgroup width (VK_EXT_subgroup_size_control).</summary>
     public VkPipeline NewPipeline(IntPtr shaderModule, int bindings, int pushConstBytes, bool pushLayout,
-        uint requiredSubgroupSize = 0)
+        uint requiredSubgroupSize = 0, bool fullSubgroups = false)
     {
         var dslb = stackalloc Vk.VkDescriptorSetLayoutBinding[bindings];
         for (int i = 0; i < bindings; i++)
@@ -679,7 +702,7 @@ internal unsafe sealed class VkDevice : IDisposable
                 Stage = VkConst.StageComputeShader, Module = shaderModule, PName = name,
                 PNext = requiredSubgroupSize != 0 ? &sgc : null,
                 // REQUIRE_FULL_SUBGROUPS: every subgroup of a pinned pipeline has all its lanes
-                Flags = requiredSubgroupSize != 0 && _fullSubgroups ? 2u : 0u,
+                Flags = (requiredSubgroupSize != 0 && _fullSubgroups) || fullSubgroups ? 2u : 0u,
             },
             Layout = layout,
         };

@@ -1,5 +1,6 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_memory_scope_semantics : require
 #include "et.glsl"
 // TopK indices: one 256-thread workgroup per row (outer x inner rows, axis length n, stride inner).
 // 1) radix select (4 x 8-bit passes, MSB first) finds the k-th best orderable key T and how many
@@ -51,7 +52,8 @@ void main()
         for (uint j = tid; j < p.n; j += 256u)
         {
             uint key = keyOf(float(x[base + j * p.inner]));
-            if ((key & mask) == prefix) atomicAdd(hist[(key >> uint(shift)) & 255u], 1u);
+            if ((key & mask) == prefix) atomicAdd(hist[(key >> uint(shift)) & 255u], 1u,
+                gl_ScopeWorkgroup, 0, gl_SemanticsRelaxed);   // shared only: no Device scope
         }
         barrier();
         if (tid == 0u)
@@ -93,7 +95,7 @@ void main()
         uint key = keyOf(float(x[base + j * p.inner]));
         if (key > T)
         {
-            uint slot = atomicAdd(s_gt, 1u);
+            uint slot = atomicAdd(s_gt, 1u, gl_ScopeWorkgroup, 0, gl_SemanticsRelaxed);
             sk[slot] = key; si[slot] = j;
         }
         else if (key == T)
