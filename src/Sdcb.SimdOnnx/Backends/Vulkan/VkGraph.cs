@@ -282,13 +282,14 @@ internal sealed partial class VkGraphModel : IDisposable
         Env.Flag("VK_SMALLDOT") == "0" || plan.Options?.StagedCoopConv == true ? 0
             : dev.CoopMat16 && !dev.CoopLite ? 1L << 18 : 1L << 16;
 
-    /// <summary>The direct dot kernels of <see cref="VkDevice.ConvDot"/> devices (conv_dot / conv_kdot / pw_dot;
-    /// gemm_dot in fp16 plans), in fp32-storage plans too (their .spv builds): the shared-staged conv_tile / gemm
-    /// fallbacks are load-bound on those wide-wave GPUs (Adreno 750, PP-DocLayoutV4 at 800x800, which runs fp32
-    /// storage: 907 -> 336 ms of GPU time).
+    /// <summary>The direct dot kernels (conv_dot / conv_kdot / pw_dot; gemm_dot in fp16 plans): fp16 plans on
+    /// <see cref="VkDevice.ConvDot"/> devices, fp32-storage plans on every device (their .spv builds). fp32 plans
+    /// never reach the tensor-core kernels, and the shared-staged conv_tile / gemm fallbacks lose to the dot
+    /// kernels everywhere measured (PP-DocLayoutV4 at 800x800, GPU time: Adreno 750 907 -> 336 ms,
+    /// Radeon 880M 290 -> 156 ms, RTX 3080 Ti 36.5 -> 25.6 ms).
     /// SIMDONNX_VK_F32DOT=0 keeps fp32 plans on the tiled kernels (A/B).</summary>
     internal static bool DotKernels(VkDevice dev, bool f16) =>
-        dev.ConvDot && (f16 || Environment.GetEnvironmentVariable("SIMDONNX_VK_F32DOT") != "0");
+        f16 ? dev.ConvDot : Environment.GetEnvironmentVariable("SIMDONNX_VK_F32DOT") != "0";
 
     /// <summary>Small-K pointwise conv (cin &lt;= 128) through pw_dot on devices off the SG16
     /// direct family, within <see cref="SmallDotLimit"/>.</summary>
@@ -302,19 +303,22 @@ internal sealed partial class VkGraphModel : IDisposable
         if (x.Shape.Length != 4) return false;
         int ic = x.Shape[1], oc = plan.Values[n.In[1]].Shape[0];
         long m = plan.Values[n.Out[0]].ElementCount / oc;
-        // wide-subgroup no-coopmat devices (Adreno): every 1x1 conv, the tiled GEMM is load-bound there
-        if (dev.ConvDot && plan.Options?.StagedCoopConv != true && Env.Flag("VK_SMALLDOT") != "0")
+        // wide-subgroup no-coopmat devices (Adreno) and fp32 plans: every 1x1 conv, the tiled GEMM is load-bound there
+        if (DotKernels(dev, f16) && plan.Options?.StagedCoopConv != true && Env.Flag("VK_SMALLDOT") != "0")
             return ic % 4 == 0 && oc % 4 == 0;
         return ic % 4 == 0 && oc % 4 == 0 && ic <= 128 && m * oc <= SmallDotLimit(dev, plan);
     }
 
     /// <summary>Dense kxk convs on wide-subgroup no-coopmat devices (<see cref="VkDevice.ConvDot"/>,
     /// Adreno) that conv_dot does not take (other kernel sizes, batches, hardswish): conv_kdot, as the
-    /// old OCR engine ran its convk_dot there instead of the shared-staged conv_tile.</summary>
+    /// old OCR engine ran its convk_dot there instead of the shared-staged conv_tile. fp32 plans on other
+    /// devices only with 64-lane default waves (RDNA): conv_gen runs ~0.5 TFLOP/s on the Radeon 880M, conv_kdot
+    /// 2-2.6 (UVDoc 105 -> 38 ms); on the Arc B580 conv_gen is the faster one (UVDoc 31 -> 37 ms with conv_kdot)
+    /// and on the RTX 3080 Ti the two are close.</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     private static bool WideDotConv(VkDevice dev, bool f16, ExecPlan plan, ExecNode n, ConvP cp)
     {
-        if (!DotKernels(dev, f16) || plan.Options?.StagedCoopConv == true || Env.Flag("VK_SMALLDOT") == "0") return false;
+        if (!DotKernels(dev, f16) || (!dev.ConvDot && dev.SubgroupSize < 64) || plan.Options?.StagedCoopConv == true || Env.Flag("VK_SMALLDOT") == "0") return false;
         if (cp.Group != 1 || cp.Pool is not null || cp.Dilations.Any(d => d != 1)) return false;
         if (cp.PadMode != PadMode.Constant || cp.PadValue != 0f) return false;
         if (cp.Act is not (ActivationKind.None or ActivationKind.Relu or ActivationKind.Gelu or ActivationKind.HardSwish or ActivationKind.Swish)) return false;
@@ -820,11 +824,13 @@ internal sealed partial class VkGraphModel : IDisposable
                 uint gflags = (p.TransB ? 1u : 0u) | (p.BiasValue >= 0 ? 2u : 0u)
                     | (act == ActivationKind.Relu ? 4u : 0u)
                     | (act == ActivationKind.Gelu ? 8u : 0u);
-                if (!F16 && DotKernels(_dev, false) && !p.TransB && k % 4 == 0 && nn % 4 == 0
+                if (!F16 && DotKernels(_dev, false) && (_dev.ConvDot || m >= 16) && !p.TransB && k % 4 == 0 && nn % 4 == 0
                     && act is ActivationKind.None or ActivationKind.Relu or ActivationKind.Gelu)
                 {
                     // fp32 storage: pw_dot (4 x 4 tiles), as fast here as gemm_dot, whose fp32 build of the 4 x 8
-                    // tile miscomputes on Adreno 750 (PP-DocLayoutV4's encoder Gemms; TN = 1 is correct)
+                    // tile miscomputes on Adreno 750 (PP-DocLayoutV4's encoder Gemms; TN = 1 is correct). Off ConvDot
+                    // devices only from 16 rows: SLANet_plus's decode-step Gemms (M = 1) lose on the Radeon 880M
+                    // (table 34 -> 41 ms; tiled gemm for M < 16: 31 ms)
                     (uint dx, uint dy) = G2((m + 3) / 4 * (nn / 4));
                     output.Add(ND("pw_dot", [Bind(n.In[0]), Bind(n.In[1]), B(p.BiasValue, CK.F32), B(-1), Bind(n.Out[0])],
                         PcOf(m, nn, k, (p.BiasValue >= 0 ? 1u : 0u) | (EpiCode(act) << 4)), dx, dy, name: "gemm"));
