@@ -472,7 +472,7 @@ internal static partial class GraphCompiler
             if (Env.Flag("NOFUSE_SE") != "1") FuseChannelGate(nodes, values, outputValue);
             FuseScaledTanh(nodes, values, outputValue);
             FuseSpaceToDepth(nodes, values, outputValue);
-            if (opt.Gpu && Env.Flag("NOFUSE_ATTN") != "1" && FuseAttention(nodes, values, outputValue))
+            if (Env.Flag("NOFUSE_ATTN") != "1" && FuseAttention(nodes, values, outputValue))
                 Prune(nodes, values, outputValue);   // the q / k / v slices and transposes it reads through
         }
 
@@ -737,8 +737,9 @@ internal static partial class GraphCompiler
         /// <summary>
         /// MatMul(Softmax([scale ·] MatMul(q, kᵀ)), v) becomes one <see cref="ExecOp.Attention"/> reading q / k / v
         /// through the transposes, single-index slices (a packed qkv tensor) and scalar Muls that produce them, so
-        /// none of those copies runs (GPU plans: the transposes would be relayouts there). Rank 3 or 4, head
-        /// sizes up to 64 (the kernel keeps one query row and its accumulator in registers).
+        /// none of those copies runs (the transposes would be relayouts: MatMul reads identity layouts). GPU and CPU
+        /// plans (<see cref="Kernels.Attn"/>); SIMDONNX_NOFUSE_ATTN=1 disables it. Rank 3 or 4, head sizes up to 64
+        /// (the GPU kernel keeps one query row and its accumulator in registers).
         /// </summary>
         [MethodImpl(MethodImplCompat.AggressiveOptimization)]
         private static bool FuseAttention(List<ExecNode> nodes, List<CValue> values, int outputValue)

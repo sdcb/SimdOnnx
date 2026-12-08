@@ -193,16 +193,23 @@ internal static unsafe class GemmSchedule
     internal static bool TryRun(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
         NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act)
     {
+        if (Current == Tier.None || m <= 0) return false;
+        fixed (float* ap = a, dp = dst, adp = add, wp = kp.W, bp = kp.Bias)
+            return TryRunRaw(ap, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act);
+    }
+
+    /// <summary><see cref="TryRun"/> over raw operands: <paramref name="w"/> packed [nb][K][16], <paramref name="bias"/> nb·16 floats,
+    /// <paramref name="add"/> null or [M, N].</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static bool TryRunRaw(float* a, int m, int k, float* w, float* bias, int nb, float* dst, int n, float* add, ActivationKind act)
+    {
         Tier tier = Current;
         if (tier == Tier.None || m <= 0) return false;
-        fixed (float* ap = a, dp = dst, adp = add, wp = kp.W, bp = kp.Bias)
-        {
-            if (ap == dp) return false;   // never in place (inputs of other N units would be overwritten)
-            var g = new GemmArgs(ap, m, k, wp, bp, kp.Blocks, dp, n, add.IsEmpty ? null : adp, act);
-            var plan = new Plan(tier, m, k, kp.Blocks, n, Par.Threads);
-            if (plan.Tasks == 1) RunTask(g, plan, 0, 0);
-            else Par.For(0, plan.Tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) => RunTask(g, plan, t / plan.Gn, t % plan.Gn));
-        }
+        if (a == dst) return false;   // never in place (inputs of other N units would be overwritten)
+        var g = new GemmArgs(a, m, k, w, bias, nb, dst, n, add, act);
+        var plan = new Plan(tier, m, k, nb, n, Par.Threads);
+        if (plan.Tasks == 1) RunTask(g, plan, 0, 0);
+        else Par.For(0, plan.Tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) => RunTask(g, plan, t / plan.Gn, t % plan.Gn));
         return true;
     }
 

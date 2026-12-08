@@ -576,7 +576,8 @@ internal static unsafe partial class Avx2Kernels
         fixed (float* xp0 = x, wp0 = w, bp0 = b, dp0 = dst)
         {
             float* xp = xp0, wp = wp0, bp = bp0, dp = dp0;
-            Par.For(0, rows, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r) =>
+            // contiguous row shards (one delegate call per shard, not per row)
+            Nhwc.For(rows, (long)rows * c, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (r) =>
         {
             float* xr = xp + r * c;
             float* dr = dp + r * c;

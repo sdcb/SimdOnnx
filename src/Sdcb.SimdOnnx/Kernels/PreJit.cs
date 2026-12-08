@@ -122,7 +122,7 @@ internal static class PreJit
         Type[] types =
         [
             typeof(Nhwc), typeof(FusedKernels), typeof(Ew), typeof(Act), typeof(MathOps), typeof(SimdMath), typeof(Ops),
-            typeof(InferenceSession), typeof(Strided), typeof(Sample), typeof(IndexOps), typeof(Avx2Kernels),
+            typeof(InferenceSession), typeof(Attn), typeof(Strided), typeof(Sample), typeof(IndexOps), typeof(Avx2Kernels),
             typeof(NeonKernels), typeof(SseKernels), typeof(PackedKernels),
             typeof(ImageTensor), typeof(PixelRow), typeof(MatMul), typeof(ArgMax), typeof(SimdOps),
         ];

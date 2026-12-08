@@ -31,7 +31,7 @@ internal enum ExecOp
     Swish,           // x * sigmoid(x) (CPU plans: Sigmoid + Mul)
     Ext,             // consumer-registered operator (ExecNode.Ext)
     ChannelGate,     // squeeze-excitation gate: GAP -> 1x1 conv (+act) -> 1x1 conv -> (hard) sigmoid, [N,C,1,1]
-    Attention,       // softmax(scale * q k^T) v over strided q / k / v views (GPU plans)
+    Attention,       // softmax(scale * q k^T) v over strided q / k / v views
     LeakyRelu,       // x >= 0 ? x : alpha * x (LeakyReluP)
     Tanh,
     Clip,            // clamp(x, min, max) (ClipP)

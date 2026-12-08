@@ -92,6 +92,26 @@ internal sealed unsafe class InferenceSession : IDisposable
     /// <summary>Name of graph output <paramref name="index"/>.</summary>
     public string GetOutputName(int index) => _plan.OutputName(index);
 
+    /// <summary>(n, h, t|s, d) strided view of an arena value (see <see cref="AttentionP"/>): logical axis dims[j]
+    /// (-1: size 1), axis <paramref name="fix"/> (if >= 0) pinned to <paramref name="fixIndex"/>, any layout.</summary>
+    private AttnView AttnViewOf(int valueId, int[] dims, int fix, int fixIndex)
+    {
+        CValue v = _plan.Values[valueId];
+        int[] l = v.Layout ?? Layout.Identity(v.Shape.Length), ps = v.PhysShape;
+        long Stride(int axis)
+        {
+            long st = 1;
+            for (int j = ps.Length - 1; j >= 0 && l[j] != axis; j--)
+                st = j == ps.Length - 1 && v.RowStride > 0 ? v.RowStride : st * ps[j];   // strided slice: pixels RowStride apart
+            return st;
+        }
+        long S(int j) => dims[j] < 0 ? 0 : Stride(dims[j]);
+        float* p = Arena + _offsets[v.Buf] + (v.RowStride > 0 ? v.ViewOffset : 0) + (fix < 0 ? 0 : fixIndex * Stride(fix));
+        return new AttnView(p, S(0), S(1), S(2), S(3));
+    }
+
+    private static readonly int[] s_attnOut4 = [0, 1, 2, 3], s_attnOut3 = [-1, 0, 1, 2];
+
     public Span<float> GetSpan(int valueId)
     {
         CValue v = _plan.Values[valueId];
@@ -271,6 +291,20 @@ internal sealed unsafe class InferenceSession : IDisposable
             {
                 int[] s = values[n.In[0]].Shape;
                 Ops.ReduceMeanLast(GetIn(n.In[0]), GetSpan(n.Out[0]), s[^1]);
+                break;
+            }
+            case ExecOp.Attention:
+            {
+                var p = (AttentionP)n.P!;
+                CValue o = values[n.Out[0]];
+                int rank = o.Shape.Length;
+                int[] oDims = rank == 4 ? s_attnOut4 : s_attnOut3;
+                int t = o.Shape[^2], dv = o.Shape[^1], h = o.Shape[^3], nb = rank == 4 ? o.Shape[0] : 1;
+                int s = values[n.In[1]].Shape[p.Dims[1][2]], d = values[n.In[0]].Shape[p.Dims[0][3]];
+                Attn.Run(AttnViewOf(n.In[0], p.Dims[0], p.FixAxis[0], p.FixIndex[0]),
+                    AttnViewOf(n.In[1], p.Dims[1], p.FixAxis[1], p.FixIndex[1]),
+                    AttnViewOf(n.In[2], p.Dims[2], p.FixAxis[2], p.FixIndex[2]),
+                    AttnViewOf(n.Out[0], oDims, -1, 0), nb, h, t, s, d, dv, p.Scale);
                 break;
             }
             case ExecOp.MatMul:
