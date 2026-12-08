@@ -114,6 +114,11 @@ internal static unsafe partial class Nhwc
                 WinogradGrouped(a, dp, ap);
                 return;
             }
+            if (WinoBatchedFor(a))
+            {
+                WinogradBatched(a, dp, ap);
+                return;
+            }
             For(chunks, (long)oh * ow * oc * ic, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (chunk) =>
             {
                 int t0 = chunk * a.T;

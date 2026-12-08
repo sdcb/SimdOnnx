@@ -31,6 +31,89 @@ internal static class Micro
                 Time("softmax(noalloc) 40x6906", () => Ops.Softmax(big, outb, 6906), 200);
                 break;
             }
+            case "wino":
+            {
+                // Winograd 3x3 s1 pad 1 GF/s (direct-conv FLOPs): micro wino [threads=16] [HxWxICxOC,...|layout]
+                // old = fused per-block WinoTiles, new = batched three-phase schedule where it applies (bit-identity checked)
+                int[] threads = (args.Length > 1 ? args[1] : "16").Split(',').Select(int.Parse).ToArray();
+                string set = args.Length > 2 ? args[2] : "layout";
+                string[] shapes = set == "layout"
+                    ? ["100x100x256x256", "50x50x256x256", "50x50x258x128", "25x25x256x256", "200x200x64x64", "100x100x128x128", "50x50x512x512"]
+                    : set.Split(',');
+                Console.WriteLine($"{"wino (old / new)",-22}" + string.Concat(threads.Select(t => $"{"t" + t + " old",9}{"new",8}")));
+                foreach (string sh in shapes)
+                {
+                    int[] d = sh.Split('x').Select(int.Parse).ToArray();
+                    int h = d[0], w = d[1], ic = d[2], oc = d[3];
+                    float[] src = Rand(h * w * ic, 1), wt = Rand(oc * ic * 9, 2), bias = Rand(oc, 3), dst = new float[h * w * oc];
+                    var p = new ConvP { Pads = [1, 1, 1, 1], Strides = [1, 1], Dilations = [1, 1], Kernel = [3, 3], Act = ActivationKind.Relu };
+                    NhwcConvPlan kp = Nhwc.Pack(wt, [oc, ic, 3, 3], bias, 1, ic, denseW: false);
+                    kp.WinoU = Nhwc.PackWinograd(wt, oc, ic);
+                    Action run = () => Nhwc.Conv(src, h, w, ic, dst, h, w, oc, p, kp, default);
+                    double flop = 2.0 * h * w * oc * ic * 9;
+                    bool keepU = Nhwc.WinoBatch;
+                    Nhwc.WinoBatch = false; run(); float[] want = (float[])dst.Clone();
+                    Nhwc.WinoBatch = true; Array.Clear(dst); run();
+                    string same = want.AsSpan().SequenceEqual(dst) ? "  bit-identical" : "  MISMATCH";
+                    Console.Write($"{sh,-22}");
+                    foreach (int t in threads)
+                        using (Par.Use(t))
+                        {
+                            double o = 0, nw = 0;
+                            foreach (bool mode in new[] { false, true, true, false })
+                            {
+                                Nhwc.WinoBatch = mode;
+                                double s = Secs(run);
+                                if (mode) nw += s; else o += s;
+                            }
+                            Console.Write($"{2 * flop / o / 1e9,9:F0}{2 * flop / nw / 1e9,8:F0}");
+                        }
+                    Nhwc.WinoBatch = keepU;
+                    Console.WriteLine(same);
+                }
+                break;
+            }
+            case "kconv":
+            {
+                // dense KxK conv GF/s, direct row kernels (old) vs implicit GEMM (new): micro kconv [threads] [HxWxICxOCxKxSxD,...]
+                int[] threads = (args.Length > 1 ? args[1] : "16").Split(',').Select(int.Parse).ToArray();
+                string[] shapes = args.Length > 2 ? args[2].Split(',')
+                    : ["100x100x256x256x3x2x1", "400x400x64x32x3x2x1", "50x50x256x256x3x2x1", "800x800x3x32x3x2x1", "400x400x16x32x2x1x1",
+                       "400x400x32x16x2x1x1", "50x50x258x128x3x1x1", "50x50x128x128x3x1x2", "50x50x128x128x3x1x4"];
+                Console.WriteLine($"{"kconv (old / new)",-26}" + string.Concat(threads.Select(t => $"{"t" + t + " old",9}{"new",8}")));
+                foreach (string sh in shapes)
+                {
+                    int[] d = sh.Split('x').Select(int.Parse).ToArray();
+                    int h = d[0], w = d[1], ic = d[2], oc = d[3], k = d[4], st = d[5], dl = d[6];
+                    int pad = k == 2 ? 0 : dl * (k / 2), ohh = (h + 2 * pad - dl * (k - 1) - 1) / st + 1, oww = (w + 2 * pad - dl * (k - 1) - 1) / st + 1;
+                    float[] src = Rand(h * w * ic, 1), wt = Rand(oc * ic * k * k, 2), bias = Rand(oc, 3), dst = new float[ohh * oww * oc];
+                    var p = new ConvP { Pads = [pad, pad, pad, pad], Strides = [st, st], Dilations = [dl, dl], Kernel = [k, k],
+                        Act = Enum.Parse<ActivationKind>(Environment.GetEnvironmentVariable("MICRO_ACT") ?? "Relu") };
+                    NhwcConvPlan kp = Nhwc.Pack(wt, [oc, ic, k, k], bias, 1, ic);
+                    Action run = () => Nhwc.Conv(src, h, w, ic, dst, ohh, oww, oc, p, kp, default);
+                    double flop = 2.0 * ohh * oww * oc * ic * k * k;
+                    bool keep = GemmSchedule.ConvGemm;
+                    GemmSchedule.ConvGemm = false; run(); float[] want = (float[])dst.Clone();
+                    GemmSchedule.ConvGemm = true; Array.Clear(dst); run();
+                    string same = want.AsSpan().SequenceEqual(dst) ? "  bit-identical" : "  MISMATCH";
+                    Console.Write($"{sh,-26}");
+                    foreach (int t in threads)
+                        using (Par.Use(t))
+                        {
+                            double o = 0, nw = 0;
+                            foreach (bool mode in new[] { false, true, true, false })
+                            {
+                                GemmSchedule.ConvGemm = mode;
+                                double s = Secs(run);
+                                if (mode) nw += s; else o += s;
+                            }
+                            Console.Write($"{2 * flop / o / 1e9,9:F0}{2 * flop / nw / 1e9,8:F0}");
+                        }
+                    GemmSchedule.ConvGemm = keep;
+                    Console.WriteLine(same);
+                }
+                break;
+            }
             case "calib":
             {
                 // dependent multiply chain: 1e9 × imul (3-cycle latency) → GHz estimate
@@ -369,14 +452,14 @@ internal static class Micro
                             if (!ab) { Console.Write($"{flop / Secs(run) / 1e9,9:F0}"); continue; }
                             bool keep = Nhwc.GemmSched;
                             double o = 0, nw = 0;
-                            foreach (bool mode in new[] { false, true, true, false })
+                            foreach (bool mode in new[] { false, true, true, false, false, true })
                             {
                                 Nhwc.GemmSched = mode;
                                 double s = Secs(run);
                                 if (mode) nw += s; else o += s;
                             }
                             Nhwc.GemmSched = keep;
-                            Console.Write($"{2 * flop / o / 1e9,9:F0}{2 * flop / nw / 1e9,8:F0}");
+                            Console.Write($"{3 * flop / o / 1e9,9:F0}{3 * flop / nw / 1e9,8:F0}");
                         }
                     Console.WriteLine(same);
                 }

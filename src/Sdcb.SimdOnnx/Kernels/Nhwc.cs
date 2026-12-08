@@ -44,14 +44,15 @@ internal static unsafe partial class Nhwc
     internal static bool GemmSched = Env.Flag("NOGEMMSCHED") != "1";
 
     /// <summary>
-    /// body(0..n-1), split into min(threads, n) contiguous static shards when <paramref name="work"/>
-    /// (≈ MAC/64 for dense convs) is worth a fork; rows of one kernel cost about the same.
+    /// body(0..n-1), split into min(4·threads, n) contiguous shards when <paramref name="work"/>
+    /// (≈ MAC/64 for dense convs) is worth a fork; rows of one kernel cost about the same, and four
+    /// shards per thread let the others absorb a late or SMT-shared one (<see cref="ForkJoin"/>).
     /// </summary>
     internal static void For(int n, long work, Action<int> body)
     {
         int threads = Par.Threads;
         if (work < 32768 || n == 1 || threads == 1) { for (int i = 0; i < n; i++) body(i); return; }
-        int shards = Math.Min(threads, n);
+        int shards = Math.Min(threads * 4, n);
         Par.For(0, shards, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (w) =>
         {
             for (int i = (int)((long)n * w / shards), e = (int)((long)n * (w + 1) / shards); i < e; i++) body(i);
@@ -266,6 +267,8 @@ internal static unsafe partial class Nhwc
         {
             if (kp.Depthwise)
                 Depthwise(src, ih, iw, ic, dst, oh, ow, kh, kw, p.Strides[1], rm, cm, padVec, p.PadValue, kp, add, p.Act, batch);
+            else if (ConvAsGemm(kp, kh, kw, ic, oc, ldo))
+                ConvGemm(src, ih, iw, ic, dst, oh, ow, oc, kh, kw, rm, cm, padVec, kp, add, p.Act, batch);
             else if (UseAvx512)
                 Dense512(src, iw, ic, dst, oh, ow, oc, kh, kw, rm, cm, padVec, kp, add, p.Act, ldo);
             else
@@ -277,6 +280,25 @@ internal static unsafe partial class Nhwc
             System.Buffers.ArrayPool<int>.Shared.Return(cm);
             System.Buffers.ArrayPool<float>.Shared.Return(padVec);
         }
+    }
+
+    /// <summary>A dense KxK conv runs as an implicit GEMM (<see cref="GemmSchedule.RunConv"/>): the direct row kernels
+    /// stream a kh·kw·ic × 16 weight panel per 6-pixel tile from L2 (147 KB at ic 256), the GEMM schedule keeps K-blocked
+    /// panels in L1 across a block of tiles and gathers each sub-block's rows once for all its oc blocks. Measured on a
+    /// 5800X (16 threads): 3x3 s2 256 → 256 at 50x50 output 760 → 870 GF/s, 64 → 32 at 200x200 650 → 770, dilated
+    /// 3x3 128 → 128 600 → 790; a single oc block (nothing to share the gather) or K &lt; 64 stays direct.</summary>
+    internal static bool ConvAsGemm(NhwcConvPlan kp, int kh, int kw, int ic, int oc, int ldo) =>
+        GemmSchedule.ConvSupported && !kp.Depthwise && kp.W.Length > 0 && (ldo <= 0 || ldo == oc)
+        && kh * kw * ic >= 64 && kp.Blocks >= 2;
+
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private static void ConvGemm(ReadOnlySpan<float> src, int ih, int iw, int ic, Span<float> dst, int oh, int ow, int oc,
+        int kh, int kw, int[] rm, int[] cm, float[] padVec, NhwcConvPlan kp, ReadOnlySpan<float> add, ActivationKind act, int batch)
+    {
+        fixed (float* sp = src, dp = dst, ap = add, wp = kp.W, bp = kp.Bias, pv = padVec)
+        fixed (int* rmp = rm, cmp = cm)
+            GemmSchedule.RunConv(new ConvGather(sp, rmp, cmp, pv, iw, ic, kh, kw, oh, ow, (long)ih * iw * ic),
+                batch * oh * ow, kh * kw * ic, wp, bp, kp.Blocks, dp, oc, add.IsEmpty ? null : ap, act);
     }
 
     /// <summary><see cref="Map"/> into a pooled array (return it to ArrayPool&lt;int&gt;.Shared).</summary>

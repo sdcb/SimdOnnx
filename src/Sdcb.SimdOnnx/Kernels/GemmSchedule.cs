@@ -9,8 +9,11 @@ namespace Sdcb.SimdOnnx.Kernels;
 /// Segmented A (<see cref="Segs"/> &gt; 0, <see cref="A"/> null): A = [A_0 | A_1 | ...] along K, segment s
 /// dense [M, SegK[s]] at SegA[s] — a channel concat read in place (<see cref="ConvP.ConcatIn"/>).</summary>
 internal readonly unsafe struct GemmArgs(float* a, int m, int k, float* w, float* bias, int nb,
-    float* dst, int n, float* add, ActivationKind act, float** segA = null, int* segK = null, int segs = 0, float* post = null)
+    float* dst, int n, float* add, ActivationKind act, float** segA = null, int* segK = null, int segs = 0, float* post = null,
+    ConvGather* conv = null)
 {
+    /// <summary>Null, or the implicit im2col of a KxK conv (<see cref="A"/> null): row m = output pixel m, k = (tap, channel).</summary>
+    public readonly ConvGather* Conv = conv;
     public readonly float* A = a, W = w, Bias = bias, Dst = dst, Add = add;
     /// <summary>Null, or [M, N] summed after the activation (<see cref="ConvP.PostAdd"/>), per finished M sub-block.</summary>
     public readonly float* Post = post;
@@ -25,6 +28,13 @@ internal readonly unsafe struct GemmArgs(float* a, int m, int k, float* w, float
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     public void TailRows(float** ptrs, int mr, long m0, int rows)
     {
+        if (Conv != null)
+        {
+            float* c = Nhwc.Pinned(ref GemmSchedule.t_rows, rows * K);
+            for (int r = 0; r < rows; r++) Conv->Row(m0 + r, 0, K, c + (long)r * K);
+            for (int i = 0; i < mr; i++) ptrs[i] = c + (long)Math.Min(i, rows - 1) * K;
+            return;
+        }
         if (Segs == 0)
         {
             for (int i = 0; i < mr; i++) ptrs[i] = A + (m0 + Math.Min(i, rows - 1)) * K;
@@ -42,6 +52,44 @@ internal readonly unsafe struct GemmArgs(float* a, int m, int k, float* w, float
             }
         }
         for (int i = 0; i < mr; i++) ptrs[i] = s + (long)Math.Min(i, rows - 1) * K;
+    }
+}
+
+/// <summary>
+/// Implicit im2col of a dense KxK NHWC conv for <see cref="GemmSchedule"/>: GEMM row m = output pixel m of
+/// [batch, oh, ow], column k = tap (ky, kx) · ic + channel — the order of the packed weights
+/// ([nb][kh·kw·ic][16], <see cref="Nhwc.Pack"/>) and of the direct conv's k loop. Rm / Cm are the
+/// conv's tap maps (<see cref="Nhwc.Map"/>: source row / column or -1 for constant pad).
+/// </summary>
+internal readonly unsafe struct ConvGather(float* src, int* rm, int* cm, float* padVec, int iw, int ic, int kh, int kw,
+    int oh, int ow, long inImg)
+{
+    public readonly float* Src = src, PadVec = padVec;
+    public readonly int* Rm = rm, Cm = cm;
+    public readonly int Iw = iw, Ic = ic, Kh = kh, Kw = kw, Oh = oh, Ow = ow;
+    public readonly long InImg = inImg;
+
+    /// <summary>d[0..kl) = columns [k0, k0 + kl) of row m.</summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    public void Row(long m, int k0, int kl, float* d)
+    {
+        int ic = Ic, kw = Kw, plane = Oh * Ow;
+        int b = (int)(m / plane), r = (int)(m - (long)b * plane), y = r / Ow, x = r - y * Ow;
+        float* img = Src + b * InImg;
+        int* rm = Rm + y * Kh, cm = Cm + x * kw;
+        int t = k0 / ic, c = k0 - t * ic;
+        while (kl > 0)
+        {
+            int ky = t / kw, kx = t - ky * kw, sr = rm[ky], sc = cm[kx];
+            int len = Math.Min(ic - c, kl);
+            float* s = sr < 0 || sc < 0 ? PadVec + c : img + ((long)sr * Iw + sc) * ic + c;
+            if (len >= 16) Buffer.MemoryCopy(s, d, len * 4L, len * 4L);
+            else for (int i = 0; i < len; i++) d[i] = s[i];
+            d += len;
+            kl -= len;
+            t++;
+            c = 0;
+        }
     }
 }
 
@@ -93,6 +141,8 @@ internal static unsafe class GemmSchedule
     {
         public readonly Tier Tier;
         public readonly int Mr, U, Mt, Nu, Kc, Nk, Mcs, Gm, Gn, KcMax;
+        /// <summary>Slices per grid M range (≤ <see cref="MSplit"/>, each at least one M sub-block).</summary>
+        public readonly int Ms;
 
         /// <summary><paramref name="segK"/> (segmented A): every segment is cut into K blocks of its own.</summary>
         public Plan(Tier tier, int m, int k, int nb, int n, int threads, int* segK = null, int segs = 0)
@@ -127,9 +177,11 @@ internal static unsafe class GemmSchedule
             // sums that every K block reloads
             long perPx = Kc + (Nk > 1 ? (long)((Nu + Gn - 1) / Gn) * U * Nhwc.Ob : 0);
             Mcs = (int)Math.Max(1, ABytes / (Mr * perPx * 4));
+            Ms = Gm * Gn > 1 ? Math.Max(1, Math.Min(MSplit, Mt / Gm / Mcs)) : 1;
         }
 
-        public int Tasks => Gm * Gn;
+        /// <summary>Tasks: the gm × gn grid with every M range cut into <see cref="Ms"/> slices, claimed one at a time.</summary>
+        public int Tasks => Gm * Gn * Ms;
 
         /// <summary>K blocks of one A segment: ⌈ks / kcMax⌉ near-equal blocks.</summary>
         internal static (int nk, int kc) SegBlocks(int ks, int kcMax)
@@ -157,7 +209,19 @@ internal static unsafe class GemmSchedule
         }
     }
 
-    [ThreadStatic] internal static float[]? t_rows;
+    /// <summary>
+    /// Each grid M range is cut into up to this many slices that threads claim on demand (<see cref="ForkJoin"/>). With
+    /// exactly one task per thread a thread sharing its core with another busy one (Windows readily pairs SMT siblings
+    /// below the full thread count), or one preempted, finishes last and the call waits for it: 16-thread 1x1 convs on
+    /// a 5800X measured 650-800 GF/s that way, 850-920 with 8 slices (4: a little less, 16: no better).
+    /// A slice still spans whole M sub-blocks, so the blocking inside it is unchanged; its cost is one more pass over
+    /// the task's weight slice per slice (from L2 / L3).
+    /// </summary>
+    internal const int MSplit = 8;
+
+    /// <summary>GEMMs of a <see cref="RunBatch"/> each get a grid for about this many threads per thread / count.</summary>
+    private const int BatchOversubscribe = 4;
+    [ThreadStatic] internal static float[]? t_rows, t_pack;
 
     /// <summary>A segmented A (<see cref="TryRunSegments"/>) runs on this tier: every tier with an accumulate
     /// kernel (the WASM tier keeps K whole, the Vector fallback has no schedule).</summary>
@@ -193,6 +257,26 @@ internal static unsafe class GemmSchedule
         return true;
     }
 
+    /// <summary>The implicit-GEMM KxK conv (<see cref="RunConv"/>) runs on this tier: AVX2 (SSE measured no gain over
+    /// its row kernels; AVX-512 keeps Dense512, NEON its own). SIMDONNX_NOCONVGEMM=1 = direct row kernels (A/B; mutable for tests).</summary>
+    internal static bool ConvSupported => Nhwc.GemmSched && ConvGemm && Current == Tier.Avx2;
+    internal static bool ConvGemm = Env.Flag("NOCONVGEMM") != "1";
+
+    /// <summary>
+    /// dst = act(conv(src) + bias (+ add)) for a dense KxK conv as a GEMM over the implicit im2col <paramref name="cg"/>:
+    /// M = batch·oh·ow pixels, K = kh·kw·ic, weights the direct conv's panels. Same per-element op order as the direct
+    /// conv (bias, then k ascending, one FMA each; constant-pad taps read the pad vector): bit-identical.
+    /// </summary>
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    internal static void RunConv(ConvGather cg, int m, int k, float* w, float* bias, int nb, float* dst, int n, float* add, ActivationKind act)
+    {
+        ConvGather* cp = &cg;
+        var g = new GemmArgs(null, m, k, w, bias, nb, dst, n, add, act, conv: cp);
+        var plan = new Plan(Current, m, k, nb, n, Par.Threads);
+        if (plan.Tasks == 1) RunTask(g, plan, 0, 0);
+        else Par.For(0, plan.Tasks, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) => RunTask(g, plan, t / plan.Gn, t % plan.Gn));
+    }
+
     /// <summary>Runs dst = act(a·W + bias (+ add)) when a SIMD tier is active; false = caller's fallback.</summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
     internal static bool TryRun(ReadOnlySpan<float> a, int m, int k, Span<float> dst, int n,
@@ -220,14 +304,52 @@ internal static unsafe class GemmSchedule
         return true;
     }
 
+    /// <summary>
+    /// <paramref name="count"/> independent GEMMs dst_b = a_b·W_b + bias (no activation): a_b = a + b·strideA ([m, k],
+    /// rows k apart), W_b = w + b·strideW (packed [nb][k][16]), dst_b = dst + b·strideD ([m, n]). One task list over
+    /// all of them: each GEMM gets a grid for about 4·threads / count threads, so the batch keeps every thread
+    /// busy without splitting the small GEMMs finer than the blocking needs. Caller guarantees a tier with an
+    /// accumulate kernel (<see cref="SegmentsSupported"/>).
+    /// </summary>
     [MethodImpl(MethodImplCompat.AggressiveOptimization)]
-    private static void RunTask(in GemmArgs g, in Plan p, int im, int jn)
+    internal static void RunBatch(float* a, long strideA, int m, int k, float* w, long strideW, float* bias, int nb,
+        float* dst, long strideD, int n, int count)
     {
-        int t0 = (int)((long)p.Mt * im / p.Gm), t1 = (int)((long)p.Mt * (im + 1) / p.Gm);
+        int threads = Par.Threads;
+        var plan = new Plan(Current, m, k, nb, n, Math.Max(1, (BatchOversubscribe * threads + count - 1) / count));
+        int per = plan.Tasks;
+        Par.For(0, count * per, [MethodImpl(MethodImplCompat.AggressiveOptimization)] (t) =>
+        {
+            int b = t / per, r = t % per;
+            var g = new GemmArgs(a + b * strideA, m, k, w + b * strideW, bias, nb, dst + b * strideD, n, null, ActivationKind.None);
+            RunTask(g, plan, r / plan.Gn, r % plan.Gn);
+        });
+    }
+
+    [MethodImpl(MethodImplCompat.AggressiveOptimization)]
+    private static void RunTask(in GemmArgs g, in Plan p, int q, int jn)
+    {
+        int im = q / p.Ms, sub = q % p.Ms;
+        int a0 = (int)((long)p.Mt * im / p.Gm), a1 = (int)((long)p.Mt * (im + 1) / p.Gm);
+        int t0 = a0 + (int)((long)(a1 - a0) * sub / p.Ms), t1 = a0 + (int)((long)(a1 - a0) * (sub + 1) / p.Ms);
         int u0 = (int)((long)p.Nu * jn / p.Gn), u1 = (int)((long)p.Nu * (jn + 1) / p.Gn);
         for (int ms = t0; ms < t1; ms += p.Mcs)
         {
             int me = Math.Min(t1, ms + p.Mcs);
+            if (g.Conv != null)
+            {
+                // pack the sub-block's rows of each K block once (L2-sized by Mcs), shared by the task's N units
+                int r0 = ms * p.Mr, r1 = Math.Min(g.M, me * p.Mr);
+                float* pk = Nhwc.Pinned(ref t_pack, (r1 - r0) * p.Kc);
+                for (int kb = 0; kb < p.Nk; kb++)
+                {
+                    int k0 = kb * p.Kc, kl = Math.Min(p.Kc, g.K - k0);
+                    for (int r = r0; r < r1; r++) g.Conv->Row(r, k0, kl, pk + (long)(r - r0) * kl);
+                    Units(g, p, ms, me, u0, u1, k0, kl, kb == 0, kb == p.Nk - 1, pk - (long)r0 * kl, kl);
+                }
+                if (g.Post != null) PostBlock(g, p, ms, me, u0, u1);
+                continue;
+            }
             if (g.Segs == 0)
             {
                 for (int kb = 0; kb < p.Nk; kb++)
