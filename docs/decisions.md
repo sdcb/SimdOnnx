@@ -405,3 +405,20 @@ decoder in one `Loop` whose body is 190 nodes, and the body ends with a tiny `If
   elementwise with broadcast operands).
 - **Carried values keep their initial shape**; a body output that only differs in size-1 dims (`[]` → `[1]`, the
   scalar flags paddle2onnx produces) is read as a view.
+
+## 2026-12-08 — Shared Vulkan pools: the lock is now enforced, sessions record into their own pools
+
+The third case of the same failure class as 2026-10-14 (tests bypassing shared-device rules). Parallel
+test runs sporadically returned all-zero GPU outputs, then `ErrorDeviceLost` for every later Vulkan
+test (Radeon 880M ~2 in 15 runs; also an access violation in `vkCmdDispatch` on the RTX 3080 Ti).
+`VkKernelTests` allocated, recorded and freed command buffers on the device-wide command pool without
+`VkDevice.Sync` while other tests used that pool; the validation layer's thread-safety check reported
+`Threading-MultipleThreads-Write` on the `VkCommandPool` (e.g. `vkCmdDispatch` vs
+`vkFreeCommandBuffers`). Library paths already held the lock (d095e0b): a 16-thread stress test of
+session create / run / dispose and device loops is clean, so production use was not affected.
+
+Fixed in ec6d132 so it cannot recur silently: `NewCommandBuffer`, `FreeCommandBuffer` and
+`NewDescriptorSet` on the shared pools throw unless the caller holds `Sync`; every `VkSession` records
+into its own command pool (as `VkImageSession` / `VkUnitRunner` already did); `VkKernelTests` use a
+private pool; `VkConcurrencyTests` stress the shared device (`SIMDONNX_VK_STRESS_SECONDS` / `_THREADS`).
+880M parallel suite 20/20 clean; 3080 Ti clean under the validation layer; no latency change.

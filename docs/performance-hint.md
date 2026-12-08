@@ -2,6 +2,8 @@
 
 状态：**设想，暂不实施**（2026-10-19）。本文记录动机、原理和大致方案，供以后真正动手时参考。
 
+*更新 2026-12-08*：SimdPaddleOCR 实测后决定不做 PerformanceHint，也不做 SMT 绑核，只把文档模型的默认线程数改为全部逻辑处理器（最多 16）。数据和理由见 SimdPaddleOCR 的 [`docs/perf/decision/perf-hint-smt.md`](https://github.com/sdcb/SimdPaddleOCR/blob/main/docs/perf/decision/perf-hint-smt.md)。
+
 ## 1. 动机
 
 ### 1.1 现在的旋钮对用户不友好
