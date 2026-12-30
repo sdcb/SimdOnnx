@@ -4,6 +4,13 @@ Procedure for an agent re-testing SimdOnnx on one of the owner's machines. The b
 (see README / docs/decisions.md): on every device each consumer must be **as fast or faster, with
 the same or lower peak memory and the same or better accuracy** than its old engine.
 
+## Vulkan small BAR regression
+
+Set `SIMDONNX_TEST_SMALL_BAR=1` and run `VkBufferTests` on a discrete GPU with a separate
+8–256 MiB host-visible local heap and default staging settings. Two allocations just over
+half that heap exercise the retry on coherent host memory without filling VRAM. Weights
+use the main device heap via staging when only a smaller BAR is CPU-visible.
+
 ## Common procedure
 
 1. **Layout**: the three repos side by side in one parent directory (names matter, the build

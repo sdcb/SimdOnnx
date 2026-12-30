@@ -84,7 +84,8 @@ internal sealed class VkConstStore
             using (host)
             {
                 chunk = _dev.NewStorageBuffer(host.Length, hostVisible: _dev.CoherentDeviceLocal);
-                unsafe { _dev.Upload(chunk, host.Ptr, host.Length); }
+                try { unsafe { _dev.Upload(chunk, host.Ptr, host.Length); } }
+                catch { chunk.Free(); throw; }
             }
             _chunks.Add(chunk);
             Bytes += host.Length;

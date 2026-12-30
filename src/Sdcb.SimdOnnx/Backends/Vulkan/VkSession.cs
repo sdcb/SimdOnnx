@@ -18,39 +18,48 @@ internal sealed unsafe class VkSessionBuffers : IDisposable
 
     internal VkSessionBuffers(VkDevice dev) => _dev = dev;
 
-    internal void Ensure(ulong arena, ulong inBytes, ulong outBytes, int inFloats, int outFloats)
+    internal void Ensure(ulong arena, ulong inBytes, ulong outBytes)
     {
         if (arena > ArenaBytes)
         {
-            Arena?.Free();
-            ArenaBytes = Math.Max(arena, ArenaBytes + ArenaBytes / 2);
-            Arena = _dev.NewStorageBuffer(ArenaBytes, hostVisible: false);
+            ulong next = Math.Max(arena, ArenaBytes + ArenaBytes / 2);
             Generation++;
+            Arena?.Free();
+            Arena = null;
+            ArenaBytes = 0;
+            Arena = _dev.NewStorageBuffer(next, hostVisible: false);
+            ArenaBytes = next;
         }
         if (inBytes > InBytes)
-        {
-            if (StageIn is not null) { StageIn.Unmap(); StageIn.Free(); }
-            InBytes = Math.Max(inBytes, InBytes + InBytes / 2);
-            StageIn = _dev.NewStorageBuffer(InBytes, hostVisible: true, preferHost: Env.Flag("VK_STAGE_WC") == "0");
-            InMap = (float*)StageIn.Map();
-            Generation++;
-        }
+            GrowStage(ref StageIn, ref InMap, ref InBytes, inBytes, Env.Flag("VK_STAGE_WC") == "0");
         if (outBytes > OutBytes)
-        {
-            if (StageOut is not null) { StageOut.Unmap(); StageOut.Free(); }
-            OutBytes = Math.Max(outBytes, OutBytes + OutBytes / 2);
-            StageOut = _dev.NewStorageBuffer(OutBytes, hostVisible: true, preferHost: true);
-            OutMap = (float*)StageOut.Map();
-            Generation++;
-        }
+            GrowStage(ref StageOut, ref OutMap, ref OutBytes, outBytes, preferHost: true);
+    }
+
+    private void GrowStage(ref VkBuffer? stage, ref float* map, ref ulong capacity, ulong bytes, bool preferHost)
+    {
+        ulong next = Math.Max(bytes, capacity + capacity / 2);
+        // Invalidate recorded commands even if allocation fails. Don't hold both buffers on a small BAR.
+        Generation++;
+        stage?.Free();
+        stage = null;
+        map = null;
+        capacity = 0;
+        VkBuffer buffer = _dev.NewStorageBuffer(next, hostVisible: true, preferHost);
+        try { map = (float*)buffer.Map(); }
+        catch { buffer.Free(); throw; }
+        stage = buffer;
+        capacity = next;
     }
 
     public void Dispose()
     {
         Arena?.Free();
-        if (StageIn is not null) { StageIn.Unmap(); StageIn.Free(); }
-        if (StageOut is not null) { StageOut.Unmap(); StageOut.Free(); }
+        StageIn?.Free();
+        StageOut?.Free();
         Arena = StageIn = StageOut = null;
+        InMap = OutMap = null;
+        ArenaBytes = InBytes = OutBytes = 0;
     }
 }
 
@@ -94,7 +103,6 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         _dev = dev;
         _plan = plan;
         _graph = graph;
-        _graph.Acquire();
         _es = graph.Es;
 
         // every graph input is staged as one region (inputs are planned back to back)
@@ -105,25 +113,21 @@ internal sealed unsafe class VkInferenceSession : IDisposable
         _outFloats = checked((int)outCount);
         _inOff = (ulong)inFirst * (ulong)_es;
         _outOff = (ulong)outFirst * (ulong)_es;
-        if (shared is not null)
+        var buffers = shared ?? new VkSessionBuffers(dev);
+        try { buffers.Ensure(graph.ArenaBytes + 64, StageInBytes, StageOutBytes); }
+        catch
         {
-            shared.Ensure(graph.ArenaBytes + 64, StageInBytes, StageOutBytes, _inFloats, _outFloats);
-            _shared = shared;
-            _sharedGen = shared.Generation;
-            Arena = shared.Arena!;
-            _stageIn = shared.StageIn!;
-            _stageOut = shared.StageOut!;
-            _stageInMap = shared.InMap;
-            _stageOutMap = shared.OutMap;
+            if (shared is null) buffers.Dispose();
+            throw;
         }
-        else
-        {
-            Arena = dev.NewStorageBuffer(graph.ArenaBytes + 64, hostVisible: false);
-            _stageIn = dev.NewStorageBuffer(StageInBytes, hostVisible: true, preferHost: Env.Flag("VK_STAGE_WC") == "0");
-            _stageOut = dev.NewStorageBuffer(StageOutBytes, hostVisible: true, preferHost: true);
-            _stageInMap = (float*)_stageIn.Map();
-            _stageOutMap = (float*)_stageOut.Map();
-        }
+        _shared = shared;
+        _sharedGen = buffers.Generation;
+        Arena = buffers.Arena!;
+        _stageIn = buffers.StageIn!;
+        _stageOut = buffers.StageOut!;
+        _stageInMap = buffers.InMap;
+        _stageOutMap = buffers.OutMap;
+        _graph.Acquire();
         _fence = dev.NewFence();
         _pool = dev.NewCommandPool();
 
