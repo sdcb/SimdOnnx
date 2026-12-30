@@ -18,9 +18,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
     private readonly List<IntPtr> _cmds = [], _fences = [];
     private IntPtr _descPool;                      // per-run descriptor sets when push descriptors are missing
     private uint _descCap;
-    private VkBuffer? _arena, _stIn, _stOut;
-    private ulong _arenaBytes, _inBytes, _outBytes;
-    private float* _inMap, _outMap;
+    private readonly VkSessionBuffers _buffers;
     private readonly List<Unit> _units = [];
     private readonly List<int> _waveEnd = [];      // exclusive unit index ending each wave
     private bool _laidOut, _inFlight;
@@ -36,6 +34,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
     internal VkUnitRunner(VkDevice dev)
     {
         _dev = dev;
+        _buffers = new(dev);
         _pool = dev.NewCommandPool();
     }
 
@@ -89,14 +88,14 @@ internal sealed unsafe class VkUnitRunner : IDisposable
     {
         LayOut();
         Unit u = _units[unit];
-        return new Span<float>((byte*)_inMap + u.InOff, u.InFloats);
+        return new Span<float>((byte*)_buffers.InMap + u.InOff, u.InFloats);
     }
 
     /// <summary>The unit's output after its wave was waited for (valid until the next run).</summary>
     internal ReadOnlySpan<float> Output(int unit)
     {
         Unit u = _units[unit];
-        return new ReadOnlySpan<float>((byte*)_outMap + u.OutOff, u.OutFloats);
+        return new ReadOnlySpan<float>((byte*)_buffers.OutMap + u.OutOff, u.OutFloats);
     }
 
     internal int[] OutputShape(int unit)
@@ -120,26 +119,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
             outB = (outB + (ulong)u.OutFloats * 4 + 255) & ~255UL;
         }
         // grow-only (nothing is in flight here); 1.5x slack keeps varying runs from regrowing often
-        if (arena > _arenaBytes)
-        {
-            _arena?.Free();
-            _arenaBytes = Math.Max(arena, _arenaBytes + _arenaBytes / 2);
-            _arena = _dev.NewStorageBuffer(_arenaBytes, hostVisible: false);
-        }
-        if (inB > _inBytes)
-        {
-            if (_stIn is not null) { _stIn.Unmap(); _stIn.Free(); }
-            _inBytes = Math.Max(inB, _inBytes + _inBytes / 2);
-            _stIn = _dev.NewStorageBuffer(_inBytes, hostVisible: true, preferHost: Env.Flag("VK_STAGE_WC") == "0");
-            _inMap = (float*)_stIn.Map();
-        }
-        if (outB > _outBytes)
-        {
-            if (_stOut is not null) { _stOut.Unmap(); _stOut.Free(); }
-            _outBytes = Math.Max(outB, _outBytes + _outBytes / 2);
-            _stOut = _dev.NewStorageBuffer(_outBytes, hostVisible: true, preferHost: true);
-            _outMap = (float*)_stOut.Map();
-        }
+        _buffers.Ensure(arena, inB, outB);
         _laidOut = true;
     }
 
@@ -154,7 +134,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
             _fences.Add(_dev.NewFence());
         }
         if (!_dev.PushDescriptors) ResetDescriptors();
-        _stIn!.Flush(0, _inBytes);
+        _buffers.StageIn!.Flush(0, _buffers.InBytes);
         _waited = 0;
         int first = 0;
         for (int w = 0; w < _waveEnd.Count; w++)
@@ -172,7 +152,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
         if (!_inFlight) return;
         for (; _waited <= wave && _waited < _waveEnd.Count; _waited++)
             _dev.WaitFence(_fences[_waited]);
-        _stOut!.Invalidate(0, _outBytes);
+        _buffers.StageOut!.Invalidate(0, _buffers.OutBytes);
         if (_waited >= _waveEnd.Count) _inFlight = false;
     }
 
@@ -193,10 +173,10 @@ internal sealed unsafe class VkUnitRunner : IDisposable
 
     private (VkBuffer buf, ulong off, ulong size) Resolve(Unit u, VkBind b) => b.Slot switch
     {
-        VkSlot.Arena => (_arena!, u.ArenaOff + b.Offset, b.Size),
+        VkSlot.Arena => (_buffers.Arena!, u.ArenaOff + b.Offset, b.Size),
         VkSlot.Consts => (u.G.Consts, b.Offset, b.Size),
-        VkSlot.StageIn => (_stIn!, u.InOff + b.Offset, b.Size),
-        VkSlot.StageOut => (_stOut!, u.OutOff + b.Offset, b.Size),
+        VkSlot.StageIn => (_buffers.StageIn!, u.InOff + b.Offset, b.Size),
+        VkSlot.StageOut => (_buffers.StageOut!, u.OutOff + b.Offset, b.Size),
         VkSlot.Direct => (b.Buf!, b.Offset, b.Size),
         _ => (u.G.Dummy, b.Offset, b.Size),
     };
@@ -237,11 +217,11 @@ internal sealed unsafe class VkUnitRunner : IDisposable
             Unit u = _units[i];
             ExecPlan plan = u.G.Plan;
             ulong inOff = u.ArenaOff + (ulong)plan.BufOffset[plan.Values[plan.InputValue].Buf] * (ulong)u.G.Es;
-            if (u.G.F16) Convert(cmd, "f32to16", _stIn!, u.InOff, (ulong)u.InFloats * 4, _arena!, inOff, (ulong)u.InFloats * 2, (uint)u.InFloats);
+            if (u.G.F16) Convert(cmd, "f32to16", _buffers.StageIn!, u.InOff, (ulong)u.InFloats * 4, _buffers.Arena!, inOff, (ulong)u.InFloats * 2, (uint)u.InFloats);
             else
             {
                 Vk.VkBufferCopy c = new() { SrcOffset = u.InOff, DstOffset = inOff, Size = (ulong)u.InFloats * 4 };
-                Vk.vkCmdCopyBuffer(cmd, _stIn!.Buffer, _arena!.Buffer, 1, &c);
+                Vk.vkCmdCopyBuffer(cmd, _buffers.StageIn!.Buffer, _buffers.Arena!.Buffer, 1, &c);
                 anyCopy = true;
             }
         }
@@ -276,7 +256,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
             Unit u = _units[i];
             ExecPlan plan = u.G.Plan;
             ulong outOff = u.ArenaOff + (ulong)plan.BufOffset[plan.Values[plan.OutputValue].Buf] * (ulong)u.G.Es;
-            if (u.G.F16) Convert(cmd, "f16to32", _arena!, outOff, (ulong)u.OutFloats * 2, _stOut!, u.OutOff, (ulong)u.OutFloats * 4, (uint)u.OutFloats);
+            if (u.G.F16) Convert(cmd, "f16to32", _buffers.Arena!, outOff, (ulong)u.OutFloats * 2, _buffers.StageOut!, u.OutOff, (ulong)u.OutFloats * 4, (uint)u.OutFloats);
             else
             {
                 if (!anyCopy)
@@ -285,7 +265,7 @@ internal sealed unsafe class VkUnitRunner : IDisposable
                     Vk.vkCmdPipelineBarrier(cmd, VkConst.PipelineStageComputeShader, VkConst.PipelineStageTransfer, 0, 1, &tb, 0, null, 0, null);
                 }
                 Vk.VkBufferCopy c = new() { SrcOffset = outOff, DstOffset = u.OutOff, Size = (ulong)u.OutFloats * 4 };
-                Vk.vkCmdCopyBuffer(cmd, _arena!.Buffer, _stOut!.Buffer, 1, &c);
+                Vk.vkCmdCopyBuffer(cmd, _buffers.Arena!.Buffer, _buffers.StageOut!.Buffer, 1, &c);
                 anyCopy = true;
             }
         }
@@ -330,8 +310,6 @@ internal sealed unsafe class VkUnitRunner : IDisposable
         foreach (IntPtr f in _fences) _dev.DestroyFence(f);
         _dev.DestroyCommandPool(_pool);
         if (_descPool != IntPtr.Zero) Vk.vkDestroyDescriptorPool(_dev.Device, _descPool, null);
-        _arena?.Free();
-        if (_stIn is not null) { _stIn.Unmap(); _stIn.Free(); }
-        if (_stOut is not null) { _stOut.Unmap(); _stOut.Free(); }
+        _buffers.Dispose();
     }
 }

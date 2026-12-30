@@ -71,6 +71,9 @@ internal sealed unsafe class VkBackend : IDisposable
     /// <see cref="Default"/> hands out a new backend.</summary>
     public bool IsLost => Dev.Lost;
 
+    // Observe recovery by another session without triggering device creation during a cache lookup.
+    internal bool IsSuperseded => IsLost && !ReferenceEquals(this, Volatile.Read(ref s_default));
+
     /// <summary><see cref="Default"/>, or false when no usable Vulkan device exists (the failure is cached).</summary>
     public static bool TryGetDefault([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out VkBackend? backend)
     {

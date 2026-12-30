@@ -21,7 +21,7 @@ internal unsafe sealed class VkDevice : IDisposable
     public uint SubgroupSize;
     public uint QueueFamily;
     public Vk.VkPhysicalDeviceMemoryProperties MemProps;
-    public bool CoherentDeviceLocal;   // DEVICE_LOCAL|HOST_VISIBLE|HOST_COHERENT exists (ReBAR)
+    public bool CoherentDeviceLocal;   // CPU can write the main device heap, not just a small BAR
     public bool StorageBuffer16;       // VK_KHR_16bit_storage: activations may be stored as float16
     public uint MaxSharedMemory;
     public ulong MaxStorageRange = uint.MaxValue;
@@ -372,8 +372,14 @@ internal unsafe sealed class VkDevice : IDisposable
 
         fixed (Vk.VkPhysicalDeviceMemoryProperties* mp = &d.MemProps)
             Vk.vkGetPhysicalDeviceMemoryProperties(d.PhysDevice, mp);
+        for (int i = 0; i < (int)d.MemProps.MemoryHeapCount; i++)
+        {
+            var hp = d.MemProps.HeapAt(i);
+            if ((hp.Flags & 1u) != 0) d.DeviceLocalHeap = Math.Max(d.DeviceLocalHeap, hp.Size);   // HEAP_DEVICE_LOCAL
+        }
         for (int i = 0; i < (int)d.MemProps.MemoryTypeCount; i++)
         {
+            if (d.MemProps.HeapAt((int)d.MemProps.TypeAt(i).HeapIndex).Size != d.DeviceLocalHeap) continue;
             uint f = d.MemProps.TypeAt(i).PropertyFlags;
             if ((f & (VkConst.MemDeviceLocal | VkConst.MemHostVisible | VkConst.MemHostCoherent)) == (VkConst.MemDeviceLocal | VkConst.MemHostVisible | VkConst.MemHostCoherent))
             {
@@ -384,12 +390,6 @@ internal unsafe sealed class VkDevice : IDisposable
         d.UnifiedMemory = props.DeviceType == VkConst.PhysDeviceIntegrated;
         d.Vec4Eltwise = (d.UnifiedMemory || d.VendorId == VendorIntel) && Environment.GetEnvironmentVariable("GCDRNET_VK_VEC4") != "0";
         d.ConvPoolK3 = d.VendorId == VendorIntel && Environment.GetEnvironmentVariable("GCDRNET_VK_CONVPOOL3") != "0";
-        for (int i = 0; i < (int)d.MemProps.MemoryHeapCount; i++)
-        {
-            var hp = d.MemProps.HeapAt(i);
-            if ((hp.Flags & 1u) != 0) d.DeviceLocalHeap = Math.Max(d.DeviceLocalHeap, hp.Size);   // HEAP_DEVICE_LOCAL
-        }
-
         Vk.VkCommandPoolCreateInfo cpci = new()
         {
             SType = VkConst.StCommandPoolCreateInfo,
@@ -554,72 +554,53 @@ internal unsafe sealed class VkDevice : IDisposable
             SharingMode = VkConst.SharingExclusive,
         };
         Vk.Check(Vk.vkCreateBuffer(Device, &bci, null, out b.Buffer), "vkCreateBuffer");
-        Vk.VkMemoryRequirements req;
-        Vk.vkGetBufferMemoryRequirements(Device, b.Buffer, &req);
+        try
+        {
+            Vk.VkMemoryRequirements req;
+            Vk.vkGetBufferMemoryRequirements(Device, b.Buffer, &req);
+            const uint visible = VkConst.MemHostVisible | VkConst.MemHostCoherent;
+            int local = -1, host = -1;
+            for (int i = 0; i < MemProps.MemoryTypeCount; i++)
+            {
+                if ((req.MemoryTypeBits & (1u << i)) == 0) continue;
+                var type = MemProps.TypeAt(i);
+                uint flags = type.PropertyFlags;
+                if (hostVisible && (flags & visible) != visible) continue;
+                if ((flags & VkConst.MemDeviceLocal) != 0)
+                {
+                    if (local < 0 || (preferHost && (flags & VkConst.MemHostCached) != 0)
+                        || (!hostVisible && MemProps.HeapAt((int)type.HeapIndex).Size >
+                            MemProps.HeapAt((int)MemProps.TypeAt(local).HeapIndex).Size))
+                        local = i;
+                }
+                else if (hostVisible && (host < 0 || (flags & VkConst.MemHostCached) != 0))
+                    host = i;
+            }
+            int index = preferHost && host >= 0 || local < 0 ? host : local;
+            if (index < 0)
+                throw new PlatformNotSupportedException($"Vulkan: no suitable memory type for {bytes}-byte buffer (hostVisible={hostVisible})");
 
-        uint memType = uint.MaxValue;
-        for (int i = 0; i < (int)MemProps.MemoryTypeCount; i++)
-        {
-            if ((req.MemoryTypeBits & (1u << i)) == 0) continue;
-            uint f = MemProps.TypeAt(i).PropertyFlags;
-            bool ok;
-            if (!hostVisible)
-                ok = (f & VkConst.MemDeviceLocal) != 0;
-            else if (preferHost)
-                ok = (f & (VkConst.MemHostVisible | VkConst.MemHostCoherent)) == (VkConst.MemHostVisible | VkConst.MemHostCoherent)
-                     && (f & VkConst.MemDeviceLocal) == 0
-                     && (f & VkConst.MemHostCached) != 0;
-            else
-                ok = (f & VkConst.MemHostVisible) != 0 && (f & VkConst.MemHostCoherent) != 0;
-            if (ok && (memType == uint.MaxValue || (!preferHost && (f & VkConst.MemDeviceLocal) != 0)))
+            Vk.VkMemoryAllocateInfo mai = new()
             {
-                memType = (uint)i;
-                if (preferHost || (f & VkConst.MemDeviceLocal) != 0) break;
+                SType = VkConst.StMemoryAllocateInfo, AllocationSize = req.Size, MemoryTypeIndex = (uint)index,
+            };
+            VkResult result = Vk.vkAllocateMemory(Device, &mai, null, out IntPtr memory);
+            // A small BAR can fill independently of both VRAM and system memory.
+            if (result == VkResult.ErrorOutOfDeviceMemory && index == local && host >= 0)
+            {
+                index = host;
+                mai.MemoryTypeIndex = (uint)index;
+                result = Vk.vkAllocateMemory(Device, &mai, null, out memory);
             }
+            Vk.Check(result, "vkAllocateMemory");
+            b.Memory = memory;
+            b.AllocSize = req.Size;
+            TrackAlloc((long)req.Size);
+            Vk.Check(Vk.vkBindBufferMemory(Device, b.Buffer, b.Memory, 0), "vkBindBufferMemory");
+            b.Flags = MemProps.TypeAt(index).PropertyFlags;
+            return b;
         }
-        if (memType == uint.MaxValue && preferHost)
-            for (int i = 0; i < (int)MemProps.MemoryTypeCount && memType == uint.MaxValue; i++)
-            {
-                if ((req.MemoryTypeBits & (1u << i)) == 0) continue;
-                uint f = MemProps.TypeAt(i).PropertyFlags;
-                if ((f & (VkConst.MemHostVisible | VkConst.MemHostCoherent))
-                    == (VkConst.MemHostVisible | VkConst.MemHostCoherent)
-                    && (f & VkConst.MemDeviceLocal) == 0)
-                    memType = (uint)i;
-            }
-        if (memType == uint.MaxValue && preferHost)
-        {
-            for (int i = 0; i < (int)MemProps.MemoryTypeCount && memType == uint.MaxValue; i++)
-            {
-                if ((req.MemoryTypeBits & (1u << i)) == 0) continue;
-                uint f = MemProps.TypeAt(i).PropertyFlags;
-                if ((f & (VkConst.MemHostVisible | VkConst.MemHostCoherent | VkConst.MemHostCached))
-                    == (VkConst.MemHostVisible | VkConst.MemHostCoherent | VkConst.MemHostCached))
-                    memType = (uint)i;
-            }
-            for (int i = 0; i < (int)MemProps.MemoryTypeCount && memType == uint.MaxValue; i++)
-            {
-                if ((req.MemoryTypeBits & (1u << i)) == 0) continue;
-                uint f = MemProps.TypeAt(i).PropertyFlags;
-                if ((f & (VkConst.MemHostVisible | VkConst.MemHostCoherent))
-                    == (VkConst.MemHostVisible | VkConst.MemHostCoherent))
-                    memType = (uint)i;
-            }
-        }
-        if (memType == uint.MaxValue)
-            throw new PlatformNotSupportedException($"Vulkan: no suitable memory type for {bytes}-byte buffer (hostVisible={hostVisible})");
-
-        Vk.VkMemoryAllocateInfo mai = new()
-        {
-            SType = VkConst.StMemoryAllocateInfo,
-            AllocationSize = req.Size, MemoryTypeIndex = memType,
-        };
-        Vk.Check(Vk.vkAllocateMemory(Device, &mai, null, out b.Memory), "vkAllocateMemory");
-        b.AllocSize = req.Size;
-        TrackAlloc((long)req.Size);
-        Vk.Check(Vk.vkBindBufferMemory(Device, b.Buffer, b.Memory, 0), "vkBindBufferMemory");
-        b.Flags = MemProps.TypeAt((int)memType).PropertyFlags;
-        return b;
+        catch { b.Free(); throw; }
     }
 
     public IntPtr NewShaderModule(byte[] spirv)
@@ -777,7 +758,7 @@ internal unsafe sealed class VkDevice : IDisposable
             buf.Unmap();
             return;
         }
-        VkBuffer staging = NewStorageBuffer(bytes, hostVisible: true);
+        using VkBuffer staging = NewStorageBuffer(bytes, hostVisible: true);
         void* sp = staging.Map();
         Buffer.MemoryCopy(src, sp, bytes, bytes);
         staging.Flush(0, bytes);
@@ -796,7 +777,6 @@ internal unsafe sealed class VkDevice : IDisposable
             Vk.vkDestroyFence(Device, fence, null);
             FreeCommandBuffer(cmd);
         }
-        staging.Free();
     }
 
     /// <summary>Download raw bytes from a buffer into dst (host memcpy or staging).</summary>
@@ -970,7 +950,7 @@ internal sealed class VkPipeline
     public bool PushLayout;
 }
 
-internal unsafe sealed class VkBuffer
+internal unsafe sealed class VkBuffer : IDisposable
 {
     public IntPtr Dev, Buffer, Memory;
     public ulong Size, AllocSize;
@@ -978,13 +958,23 @@ internal unsafe sealed class VkBuffer
 
     public bool HostCoherent => (Flags & VkConst.MemHostCoherent) != 0;
 
+    private bool _mapped;
+
     public void* Map()
     {
         void* p;
         Vk.Check(Vk.vkMapMemory(Dev, Memory, 0, Size, 0, &p), "vkMapMemory");
+        _mapped = true;
         return p;
     }
-    public void Unmap() => Vk.vkUnmapMemory(Dev, Memory);
+    public void Unmap()
+    {
+        if (!_mapped || Memory == IntPtr.Zero) return;
+        Vk.vkUnmapMemory(Dev, Memory);
+        _mapped = false;
+    }
+
+    public void Dispose() => Free();
 
     public void Flush(ulong offset, ulong size)
     {
@@ -1001,6 +991,7 @@ internal unsafe sealed class VkBuffer
 
     public void Free()
     {
+        Unmap();
         if (Buffer != IntPtr.Zero) { Vk.vkDestroyBuffer(Dev, Buffer, null); Buffer = IntPtr.Zero; }
         if (Memory != IntPtr.Zero)
         {
