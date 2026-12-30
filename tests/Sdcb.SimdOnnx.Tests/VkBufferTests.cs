@@ -55,5 +55,5 @@ public class VkBufferTests
         buffers.Ensure(256, size, 256);
         Assert.Equal(0u, buffers.StageIn!.Flags & VkConst.MemDeviceLocal);
     }
-    #endif
 }
+#endif

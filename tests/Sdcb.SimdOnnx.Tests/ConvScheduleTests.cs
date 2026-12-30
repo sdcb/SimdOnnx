@@ -30,9 +30,10 @@ public class ConvScheduleTests
             Pads = [1, 1, 1, 1], Strides = [1, 1], Dilations = [1, 1], Kernel = [3, 3], Act = (ActivationKind)act,
             PadMode = reflect ? PadMode.Reflect : PadMode.Constant,
         };
-        Assert.True(Nhwc.WinogradEligible(p, [oc, ic, 3, 3], ic));
-        NhwcConvPlan kp = Nhwc.Pack(wt, [oc, ic, 3, 3], bias, 1, ic, denseW: false);
-        kp.WinoU = Nhwc.PackWinograd(wt, oc, ic);
+        bool winograd = Nhwc.WinogradEligible(p, [oc, ic, 3, 3], ic);
+        Assert.Equal(Nhwc.s_winograd && System.Numerics.Vector.IsHardwareAccelerated, winograd);
+        NhwcConvPlan kp = Nhwc.Pack(wt, [oc, ic, 3, 3], bias, 1, ic, denseW: !winograd);
+        if (winograd) kp.WinoU = Nhwc.PackWinograd(wt, oc, ic);
         float[] want = Reference(x, 1, h, w, ic, wt, bias, res, oc, 3, 3, 1, 1, 1, h, w, reflect, (ActivationKind)act);
         bool keep = Nhwc.WinoBatch;
         try
