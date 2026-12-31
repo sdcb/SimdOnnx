@@ -191,11 +191,15 @@ internal sealed unsafe class CpuSession : IDisposable
         if (m is not null && !ReferenceEquals(m.Root, _model.Root))
             throw new ArgumentException("The variant is not a WithOutput sibling of this session's model.", nameof(prepare));
         ExecPlan? plan = m?.Plan(inputShape);   // compiled first: one arena size covers input and plan
-        _shape = inputShape.ToArray();
-        _volume = checked((int)volume);
+        int[] shape = inputShape.ToArray();
+        int inputFloats = checked((int)volume);
         long need = Math.Max(Math.Max(plan?.ArenaFloats ?? 0, volume) * sizeof(float), 64);
-        Unbind();
         if (need > _arenaBytes) Grow(need);
+        else Unbind();
+        // only once the arena holds them: after a failed Grow the session still has its previous shape,
+        // and Input never spans more than the arena
+        _shape = shape;
+        _volume = inputFloats;
         if (m is not null) Bind(m);
     }
 
@@ -246,9 +250,14 @@ internal sealed unsafe class CpuSession : IDisposable
         return s;
     }
 
-    // keeps the (possibly already written) input; sessions bound to the old arena are dropped
+    /// <summary>Tests: called with the byte count before every arena allocation; may throw.</summary>
+    internal Action<long>? GrowFault { get; set; }
+
+    // keeps the (possibly already written) input; sessions bound to the old arena are dropped.
+    // Throws before changing anything when the allocation fails.
     private void Grow(long bytes)
     {
+        GrowFault?.Invoke(bytes);
         nint next = (nint)NativeMemory.AllocZeroed((nuint)bytes);
         if (_arena != 0)
         {

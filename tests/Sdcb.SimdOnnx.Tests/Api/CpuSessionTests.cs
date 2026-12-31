@@ -34,6 +34,36 @@ public class CpuSessionTests
         return s.Output.ToArray();
     }
 
+    [Fact]
+    public void FailedReshape_KeepsThePreviousShapeAndCanBeRetried()
+    {
+        OnnxModel m = ConvModel();
+        var full = new CpuModel(m);
+        int[] small = [1, 8, 6, 5], large = [1, 8, 60, 50];
+        using var s = new CpuSession(full);
+        s.Reshape(small, full);
+        long arena = s.ArenaBytes;
+
+        s.GrowFault = _ => throw new OutOfMemoryException();
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Throws<OutOfMemoryException>(() => s.Reshape(large, full));
+            Assert.Equal(small, s.InputShape.ToArray());
+            Assert.Equal(8 * 6 * 5, s.Input.Length);
+            Assert.Equal(arena, s.ArenaBytes);
+        }
+        float[] x = Rand(8 * 6 * 5);
+        x.CopyTo(s.Input);
+        Assert.Equal(Reference(m, small, x, CompileOptions.Default), s.Run().ToArray());
+
+        s.GrowFault = null;
+        s.Reshape(large, full);
+        Assert.Equal(8 * 60 * 50, s.Input.Length);
+        x = Rand(8 * 60 * 50);
+        x.CopyTo(s.Input);
+        Assert.Equal(Reference(m, large, x, CompileOptions.Default), s.Run().ToArray());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
