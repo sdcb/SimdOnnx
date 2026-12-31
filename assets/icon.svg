@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
-  <!-- tools/render_icon.py draws the PNGs from the same geometry -->
+  <!-- tools/render_icon.cs draws the PNGs from the same geometry -->
   <g transform="rotate(-10 512 512)">
     <g fill="#8C90F5">
       <rect x="120" y="327" width="112" height="40" rx="20"/>

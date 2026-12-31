@@ -158,7 +158,7 @@ in 11 of 20 pairs, so it is not separable from the noise here; re-measure it on 
 ## DocGainNet (2026-10-17, new model: no old engine to compare with)
 
 `DocGainNet/release/docgainnet.onnx` (sibling repo), image 1x3x1152x1600 + thumb 1x3x512x512, a RealDAE
-photo; `bench --micro multi` against onnxruntime 1.31 CPU (`tools/ort_ref_multi.py`).
+photo; `bench --micro multi` against onnxruntime 1.31 CPU (`tools/ort_ref_multi.cs`).
 
 | engine | median ms | min ms | vs ORT fp32 |
 |---|---:|---:|---|

@@ -233,7 +233,7 @@ internal static class Micro
             }
             case "multi":
             {
-                // multi-input model against a reference output (tools/ort_ref_multi.py):
+                // multi-input model against a reference output (tools/ort_ref_multi.cs):
                 // micro multi <model.onnx> <shape0;shape1;..> <in0.f32,in1.f32,..> <ref.f32> <cpu,vulkan,metal> [iters] [threads]
                 var model = Sdcb.SimdOnnx.Onnx.OnnxModel.Load(args[1]);
                 int[][] shapes = args[2].Split(';').Select(s => s.Split('x').Select(int.Parse).ToArray()).ToArray();

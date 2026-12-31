@@ -12,6 +12,6 @@ $dir = Split-Path $In -Parent
 $shape = [IO.Path]::GetFileNameWithoutExtension($In).Split('_')[-1]
 $cut = Join-Path $dir 'cut.onnx'
 $ref = Join-Path $dir 'cut_ref.f32'
-python (Join-Path $root 'tools/ort_ref.py') $Model $In $shape $ref $Tensor $cut | Out-Null
+dotnet (Join-Path $root 'tools/ort_ref.cs') $Model $In $shape $ref $Tensor $cut | Out-Null
 $bench = Join-Path $root 'bench/Sdcb.SimdOnnx.Bench/bin/Release/net10.0/Sdcb.SimdOnnx.Bench.dll'
 dotnet $bench $cut $In "file:$ref,$Engines" 16 1 2>&1 | Select-String 'vs file|Exception'

@@ -8,7 +8,7 @@ namespace Sdcb.SimdOnnx.Tests;
 
 /// <summary>
 /// Raw PaddlePaddle exports (official ONNX, no onnxsim, dynamic dims) against ONNX Runtime goldens
-/// (tools/make-raw-golden.py), on the CPU and on the GPU backends. The models come from
+/// (tools/make-raw-golden.cs), on the CPU and on the GPU backends. The models come from
 /// tools/fetch-paddle-models.* (artifacts/cache/paddle-raw); without them the tests skip.
 /// </summary>
 public class RawModelTests
@@ -48,7 +48,7 @@ public class RawModelTests
         return null;
     }
 
-    /// <summary>The deterministic input tools/make-raw-golden.py uses.</summary>
+    /// <summary>The deterministic input tools/make-raw-golden.cs uses.</summary>
     internal static float[] Input(int[] shape)
     {
         int n = shape.Aggregate(1, (a, b) => a * b);
@@ -179,7 +179,7 @@ public class RawModelTests
             }).ToArray());
     });
 
-    /// <summary>The synthetic 800x800 page of tools/make-doclayout-golden.py: a title bar, six blocks of text lines.</summary>
+    /// <summary>The synthetic 800x800 page of tools/ToolKit/DocLayoutPage.cs: a title bar, six blocks of text lines.</summary>
     internal static float[] DocLayoutPage()
     {
         var v = new float[800 * 800];
@@ -380,7 +380,7 @@ public class RawModelTests
 
     public static TheoryData<int> SlaNetCases() => new() { 0, 1 };
 
-    /// <summary>The synthetic ruled table of tools/make-slanet-golden.py, ImageNet-normalised, padded to 488x488.</summary>
+    /// <summary>The synthetic ruled table of tools/make-slanet-golden.cs, ImageNet-normalised, padded to 488x488.</summary>
     internal static float[] SyntheticTable(int h, int w, int rows, int cols)
     {
         var img = new double[h * w];
